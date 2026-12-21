@@ -1,5 +1,8 @@
 import { ITEMS, RECIPES, SCENARIOS, INGREDIENTS, TABLEWARE, TASK_GROUPS } from './catalog.js';
 
+import { followPathXZ } from './simu/motion.ts';
+import { runSteps } from './simu/steps.ts';
+
 const STEP = 0.25;
 const DAY_SECONDS = 15;
 const MONTH_SECONDS = 450;
@@ -478,13 +481,7 @@ function adjacentPath(game, actor, target) {
 }
 
 function move(actor, seconds, tilesPerSecond = 1.8) {
-  let budget = seconds * tilesPerSecond;
-  while (actor.path?.length && budget > 0) {
-    const target = actor.path[0], distance = Math.hypot(target.x - actor.x, target.z - actor.z);
-    if (distance <= budget + 0.000001) { actor.x = target.x; actor.z = target.z; actor.path.shift(); budget -= distance; }
-    else { actor.x += (target.x - actor.x) / distance * budget; actor.z += (target.z - actor.z) / distance * budget; budget = 0; }
-  }
-  return !actor.path?.length;
+  return followPathXZ(actor, seconds * tilesPerSecond, 1e-6);
 }
 
 function seats(game) {
@@ -839,8 +836,9 @@ function updateBankruptcy(game) {
 
 export function tick(game, dtSeconds) {
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0 || game.speed === 0) return;
-  game.accumulator += Math.min(dtSeconds, 60) * game.speed;
-  while (game.accumulator + 1e-9 >= STEP) { step(game, STEP); game.accumulator = Math.max(0, game.accumulator - STEP); }
+  // Include the saved fraction at the maximum speed and input duration.
+  const pending = game.accumulator + Math.min(dtSeconds, 60) * game.speed;
+  game.accumulator = runSteps(pending, STEP, seconds => step(game, seconds), Math.ceil(60 * 3 / STEP) + 1, 1e-9);
 }
 
 function rebuildPaths(game) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { getSupplies } from './engine.js';
 import { createCharacter, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
@@ -19,12 +20,10 @@ export function createScene(container, callbacks = {}) {
   scene.background = new THREE.Color('#827e68');
   scene.fog = new THREE.Fog('#827e68', 58, 105);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.97;
+  configureStage(renderer, {
+    pixelRatio: window.devicePixelRatio, pixelRatioCap: 2, shadowType: THREE.PCFShadowMap,
+    colorSpace: THREE.SRGBColorSpace, toneMapping: THREE.ACESFilmicToneMapping, exposure: 0.97,
+  });
   renderer.domElement.className = 'restaurant-canvas';
   renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
   renderer.domElement.tabIndex = 0;
@@ -666,7 +665,9 @@ export function createScene(container, callbacks = {}) {
     }
   }
   function pick(event) {
-    const rect=renderer.domElement.getBoundingClientRect(); pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc(pointer, rect, event.clientX, event.clientY);
     raycaster.setFromCamera(pointer,camera);
     const ignored=new Set(movingGroup().map(data=>data.id));
     const hits=raycaster.intersectObjects(tool?objectLayer.children:[...objectLayer.children,...peopleLayer.children],true).filter(hit=>{
@@ -769,7 +770,8 @@ export function createScene(container, callbacks = {}) {
     }
   }
   function resize() {
-    width=Math.max(1,container.clientWidth);height=Math.max(1,container.clientHeight);renderer.setSize(width,height,false);updateCamera();
+    ({ width, height } = resizeViewport(renderer, container, false));
+    updateCamera();
   }
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
 
@@ -857,7 +859,7 @@ export function createScene(container, callbacks = {}) {
     resize,
     thumbnail,
     personThumbnail,
-    screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return {x:(p.x+1)*width/2,y:(1-p.y)*height/2}; },
+    screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
       if(disposed)return;disposed=true;cancelAnimationFrame(frame);observer.disconnect();onCancel();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
