@@ -76,9 +76,17 @@ export function servicePlan(game, actor, findObject, findWare) {
   const guest = actor.guestId && game.guests.find(g => g.id === actor.guestId);
   const order = actor.orderId && game.orders.find(o => o.id === actor.orderId);
   if (!actor.role) {
+    const table = findObject(actor.tableId), chair = findObject(actor.seatId);
+    if (!table || !chair) return plan;
+    const fx = table.x - chair.x, fz = table.z - chair.z;
+    let side = 1;
+    const walkable = direction => {
+      const x = chair.x + direction * fz, z = chair.z - direction * fx;
+      return !game.objects.some(o => o.x === x && o.z === z && !['door', 'painting', 'clock'].includes(o.type));
+    };
+    if (!walkable(1) && walkable(-1)) side = -1;
+    plan.seat = { x: chair.x + 0.5, z: chair.z + 0.5, fx, fz, side };
     if (!['waiting', 'ordered', 'eating'].includes(actor.state)) return plan;
-    const table = findObject(actor.tableId);
-    if (!table) return plan;
     plan.seated = true;
     plan.look = table;
     plan.tableDistance = Math.hypot(table.x - actor.x, table.z - actor.z);
@@ -88,6 +96,7 @@ export function servicePlan(game, actor, findObject, findWare) {
       plan.meal = mealCycle(actor);
     }
     plan.waiter = game.staff.find(s => s.guestId === actor.id && !s.path.length && !s.blocked);
+    if (plan.waiter?.task === 'serving') plan.action = 'accept';
     return plan;
   }
   if (!atRest || actor.task === 'idle') {
@@ -139,6 +148,64 @@ export function servicePlan(game, actor, findObject, findWare) {
   }
   return plan;
 }
+
+// A chair occupies a cell. Route to the cell in the engine, then use the
+// open shoulder to get around its back. The presentation works entirely in
+// the seat's axes. Unreserved chairs stay where the player built them.
+export const chairInset = 0.128;
+
+export function approachSeat(u, step, time, reset) {
+  const { seat } = u.plan;
+  if (!seat) return step;
+  const state = u.data.state;
+  const { fx, fz } = seat, sx = fz, sz = -fx;
+  const dx = u.stride.x - seat.x, dz = u.stride.z - seat.z;
+  const x = dx * sx + dz * sz, z = dx * fx + dz * fz;
+  const range = Math.hypot(x, z);
+  const coming = state === 'arriving', waiting = state === 'waiting';
+  const departing = state === 'leaving' || state === 'toilet';
+  if (reset) {
+    u.arriving = coming;
+    u.lane = null;
+    u.exitSide = null;
+  }
+  if (coming) u.arriving = true;
+  if (departing && (range > 1.22 || time > 1.2)) return step;
+  if (range > 1.22) return step;
+  if (coming && range < 1.09 && !u.lane) {
+    u.lane = Math.abs(x) > 0.48 && z > -0.5 ? Math.sign(x) : seat.side;
+  }
+  let side = u.lane || seat.side;
+  if (departing) {
+    // A route can leave through a different shoulder from the arrival.
+    const dx = (u.data.path[0]?.x ?? u.data.x) + 0.5 - seat.x;
+    const dz = (u.data.path[0]?.z ?? u.data.z) + 0.5 - seat.z;
+    u.exitSide ??= Math.sign(sx * dx + sz * dz) || side;
+    side = u.exitSide;
+  }
+  const approach = coming || (waiting && u.arriving && time < 0.78);
+  const squeeze = 1 - smooth(range, 0.39, 1.15);
+  const slide = departing ? smooth(time, 0.03, 0.37) : approach ? 1 - smooth(waiting ? time : 0, 0.235, 0.69) : 0;
+  const aisle = side * 0.492 * slide;
+  const yaw = Math.atan2(fx, fz);
+  const offset = chairInset + slide * 0.081;
+  const bend = 1 - smooth(range, 0.19, 0.8);
+  // Side arrivals follow the aisle until the turn. Rear arrivals arc
+  // laterally before reaching the rail. Preserve the street end of the path.
+  const lateral = x + (aisle - x) * squeeze;
+  const forward = z + offset * bend;
+  step.x = seat.x + sx * lateral + fx * forward + u.stride.offsetX * (1 - squeeze);
+  step.z = seat.z + sz * lateral + fz * forward + u.stride.offsetZ * (1 - squeeze);
+  const align = departing ? (1 - smooth(time, 0.12, 0.52)) : squeeze;
+  step.heading += angleGap(yaw, step.heading) * align;
+  const sitting = step.seated && (!approach || time >= 0.49);
+  if (!sitting) step.service.action = '';
+  step.seated = sitting;
+  step.tableDistance = 1 - chairInset;
+  if (waiting && approach) step.moving = time < 0.47;
+  return step;
+}
+
 
 // The last two quarter-second beats are spent turning toward the pass,
 // bending, then transferring the dish. Use local space so the same gesture
@@ -198,9 +265,9 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   }
   const passX = clamp(s.offsetX, -0.345, 0.345);
   const passZ = clamp(s.offsetZ, -0.345, 0.345);
-  return {
+  return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
     service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal },
-  };
+  }, progress, reset);
 }

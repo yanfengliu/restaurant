@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Group, Vector3 } from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
-import { choreograph, mealCycle, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
+import { chairInset, choreograph, mealCycle, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { createGame, tick, dispatch, serialize, deserialize } from '../src/engine.js';
 
 test('route samples use fixed endpoints, preserve corners, and reconcile loads and edits', () => {
@@ -141,13 +141,13 @@ test('a diner holds the sandwich with both palms and returns it to the same plat
   const plan = servicePlan(game, guest, id => game.objects.find(o => o.id === id));
   assert.equal(plan.action, 'sandwich');
   assert.equal(plan.meal.portion, 3);
-  const plate = new Vector3(0, 0.925, 0.73);
+  const plate = new Vector3(0, 0.925, 0.73 - chairInset);
   const portions = new Set();
   try {
     for (let progress = 0; progress < guest.mealTime; progress += 1 / 60) {
       const meal = mealCycle({ timer: progress, mealTime: guest.mealTime });
       portions.add(meal.portion);
-      updateCharacter(diner, { dt: 1 / 60, snap: !progress, seated: true, tableDistance: 1,
+      updateCharacter(diner, { dt: 1 / 60, snap: !progress, seated: true, tableDistance: 1 - chairInset,
         service: { clock: 23 + progress, progress, meal, action: 'sandwich' } });
       const { bite, sandwich } = u.motion;
       if (bite === 0) assert.ok(sandwich.distanceTo(plate) < 1e-6);
@@ -162,5 +162,54 @@ test('a diner holds the sandwich with both palms and returns it to the same plat
       }
     }
     assert.deepEqual([...portions], [3, 2, 1]);
+  } finally { u.disposeCharacter(); }
+});
+
+test('the opening diner rounds the chair rail, sits, clears the plate and leaves without a split step', () => {
+  const game = createGame();
+  tick(game, 5.5);
+  const guest = game.guests[0], actor = createCharacter(guest, false), u = actor.userData;
+  u.stride = {};
+  const support = () => 0.1;
+  let last, entered = false, withdrew = false, left = false;
+  const foot = new Vector3();
+  try {
+    for (let i = 0; i < 39 * 60; i++) {
+      if (i) tick(game, 1 / 60);
+      const now = game.elapsed + game.accumulator;
+      if (game.elapsed !== last) {
+        last = game.elapsed;
+        u.track = sampleRoute(u.track, guest, last);
+        u.plan = servicePlan(game, guest, id => game.objects.find(o => o.id === id));
+      }
+      sampleStride(u.track, game.accumulator, u.stride);
+      const p = choreograph(u, actor.rotation.y, now, game.accumulator, 1 / 60, i === 0);
+      const move = updateCharacterPlacement(actor, { ...p, dt: 1 / 60, y: 0.1, reset: !i, interpolated: true });
+      updateCharacter(actor, { ...p, ...move, support, dt: 1 / 60 });
+      const lateral = actor.position.z - 10.5;
+      const rear = actor.position.x - (10.5 - chairInset);
+      // Rear stiles at +/-0.238, back rail at 0.18-0.24. Allow 16 cm
+      // torso radius outside each stile while crossing the rail.
+      if (rear > 0.17 && rear < 0.25) {
+        assert.ok(Math.abs(lateral) > 0.398, 'clear chair back at ' + now);
+        if (now < 10) entered = true;
+        if (now > 42) left = true;
+      }
+      if (now >= 9 && now < 42.5) {
+        assert.ok(Math.abs(lateral) + Math.abs(rear) < 1e-5);
+        assert.ok(u.motion.seated > 0.999);
+      }
+      const separation = foot.setFromMatrixPosition(u.feet[0].matrixWorld)
+        .distanceTo(new Vector3().setFromMatrixPosition(u.feet[1].matrixWorld));
+      assert.ok(separation < 0.75, 'keep ankles within one leg length at ' + now);
+      if (now >= 22.93 && now < 23) {
+        for (const side of ['L', 'R']) {
+          const palm = u.palms[side].clone().applyMatrix4(u.bones['hand' + side].matrixWorld);
+          assert.ok(palm.distanceTo(new Vector3(9.77, 0.945, 10.5)) > 0.27);
+        }
+        withdrew = true;
+      }
+    }
+    assert.ok(entered && withdrew && left);
   } finally { u.disposeCharacter(); }
 });

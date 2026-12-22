@@ -1,3 +1,5 @@
+import { chairInset } from './serviceMotion.js';
+
 // Small original repeatable surface studies. No image downloads or use of
 // the restaurant's simulation random stream.
 export function brush(seed) {
@@ -129,7 +131,7 @@ export function lawn(ctx, rand) {
 
 // A floor-space occlusion field for indirect light. Overlapping translucent
 // bands approximate a penumbra without screen-space blur or a frame-history pass.
-export function contactField(canvas, objects) {
+export function contactField(canvas, objects, models) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(canvas.width / 24, 0, 0, canvas.height / 24, 0, 0);
   rect(ctx, 'white', 0, 0, 24, 24);
@@ -143,15 +145,18 @@ export function contactField(canvas, objects) {
   for (const object of objects) {
     ctx.save();
     ctx.translate(object.x + 0.5, object.z + 0.5);
-    ctx.rotate(-object.rotation * Math.PI / 180);
+    ctx.rotate(-(models?.get(object.id)?.rotation.y ?? object.rotation * Math.PI / 180));
     switch (object.type) {
       case 'wall': case 'window': shade(0, 0, 0.99, 0.16, 1.5, 0.67); break;
-      case 'table': case 'chair': {
-        const table = object.type === 'table', r = table ? 0.31 : 0.2;
-        shade(0, 0, r * 1.8, r * 1.8, 0.65, table ? 0.54 : 0.38);
-        for (const x of [-r, r]) for (const z of [-r, r]) shade(x, z, 0.05, 0.05, 1.8, 0.13);
+      case 'table':
+        shade(0, 0, 0.58, 0.58, 0.54, 0.47);
+        shade(0, 0, 0.32, 0.32, 1.85, 0.18);
         break;
-      }
+      case 'chair':
+        ctx.translate(0, chairInset);
+        shade(0, -0.03, 0.39, 0.4, 0.65, 0.38);
+        for (const x of [-0.217, 0.217]) for (const z of [-0.246, 0.185]) shade(x, z, 0.04, 0.04, 1.8, 0.115);
+        break;
       case 'plant': case 'lamp': case 'toilet': case 'bin':
         shade(0, 0, 0.32, 0.32, 2.2, 0.43); break;
       case 'clock': case 'painting': case 'cuttingboard': case 'fryer': case 'door': break;

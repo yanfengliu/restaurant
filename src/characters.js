@@ -251,6 +251,11 @@ function serviceArms(group, heading, forward, distance, service) {
         palmRight.x += Math.sin(lift * Math.PI) * 0.071;
         m.bite = lift; angle = 0.85 * weight;
       }
+      if (active === 'accept') {
+        // Withdraw both hands to make room for the incoming plate.
+        palmLeft.lerp(new THREE.Vector3(-0.162, 0.689, 0.206), weight);
+        palmRight.lerp(new THREE.Vector3(0.145, 0.7, 0.228), weight);
+      }
       if (active === 'menu') {
         palmLeft.lerp(new THREE.Vector3(-0.135, 1.015, 0.437), weight);
         palmRight.lerp(new THREE.Vector3(0.135, 1.015, 0.437), weight);
@@ -294,7 +299,7 @@ function serviceArms(group, heading, forward, distance, service) {
       palm.set(0.091, 1.048 + Math.sin(clock * 3.2) * 0.006, 0.482);
       // The near hand comes under the rim once the dish clears the pass.
       // Release that edge before lowering it onto the table.
-      const cradle = m.carry * (1 - smooth(m.touch || 0, 0.02, 0.58));
+      const cradle = u.carried.children.length ? m.carry * (1 - smooth(m.touch || 0, 0.02, 0.58)) : 0;
       const rim = palm.clone().add(new THREE.Vector3(-0.14, 0.006, -0.012));
       reach(group, 'L', cradle, rim, up.clone().addScaledVector(right, 0.19).normalize(), forward);
     }
@@ -333,7 +338,13 @@ export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused =
   const snap = reset || !group.userData.motion.initialized || (!paused && remaining > 4);
   if (paused && !snap) return { distance: 0, moving: false, snap: false };
   const before = group.position.clone();
-  if (snap || interpolated) group.position.set(x, y, z);
+  if (snap || interpolated) {
+    // Leave enough time to round a chair and clear the backrest. This also
+    // bounds the lateral acceleration from a late aisle reservation.
+    const limit = group.userData.isStaff ? 2.75 : 2.15;
+    const ratio = snap || !remaining ? 1 : Math.min(limit * dt / remaining, 1);
+    group.position.set(before.x + dx * ratio, y, before.z + dz * ratio);
+  }
   else {
     const blend = 1 - Math.exp(-dt * 10);
     if (remaining > 0.002) { group.position.x += dx * blend; group.position.z += dz * blend; }
@@ -363,7 +374,15 @@ export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused =
       group.rotation.y += yaw; remaining -= yaw;
     }
   }
-  return { distance: snap ? 0 : Math.hypot(group.position.x - before.x, group.position.z - before.z), moving: !paused && remaining > 0.008, snap };
+  const travelX = group.position.x - before.x, travelZ = group.position.z - before.z;
+  const distance = snap ? 0 : Math.hypot(travelX, travelZ);
+  if (distance > 1e-6 && interpolated) {
+    const velocity = motion.travel ??= new THREE.Vector3();
+    const alpha = motion.walk < 0.02 ? 1 : 1 - Math.exp(-35 * dt);
+    velocity.x += (travelX / distance - velocity.x) * alpha;
+    velocity.z += (travelZ / distance - velocity.z) * alpha;
+  } else if (snap) motion.travel = null;
+  return { distance, moving: !paused && (interpolated ? distance > dt * 0.07 : remaining > 0.008), snap };
 }
 
 /** Pose only: all simulation coordinates, ids and reservations stay unchanged. */
@@ -377,7 +396,13 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   }
   const initial = snap || !motion.initialized || (paused && motion.context !== context);
   const blend = initial ? 1 : 1 - Math.exp(-dt * 12);
-  motion.seated += ((seated ? 1 : 0) - motion.seated) * blend;
+  if (service) {
+    const sit = seated ? 1 : 0;
+    motion.seatingTime = initial ? sit : clamp((motion.seatingTime || 0) + dt * (sit ? 2.34 : -3.37), 0, 1);
+    motion.seated = smooth(motion.seatingTime, 0, 1);
+  } else {
+    motion.seated += ((seated ? 1 : 0) - motion.seated) * blend;
+  }
   motion.walk += ((moving && !seated ? 1 : 0) - motion.walk) * blend;
   motion.carry += ((carrying ? 1 : 0) - motion.carry) * (initial ? 1 : 1 - Math.exp(-dt * 8));
   const action = service?.action || '';
@@ -394,8 +419,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, carrying ? 0.283 : 0.345));
   }
   if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
-  if (!paused) motion.cycle = (motion.cycle + Math.min(distance, 0.4) / 1.16) % 1;
-  if (initial || distance > 1 || (!moving && motion.walk < 0.001)) {
+  const turning = smooth(Math.abs(motion.angularSpeed || 0), 1.7, 6.5);
+  const length = 1.16 - 0.255 * turning;
+  if (!paused) motion.cycle = (motion.cycle + Math.min(distance, 0.4) / length) % 1;
+  if (initial || distance > 1 || (!moving && motion.walk < 0.001 && motion.cycle !== 0.72)) {
     motion.feet = {};
     motion.cycle = 0.72;
   }
@@ -418,8 +445,8 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
-  bones.root.position.y -= 0.2275 * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
-  bones.root.position.z += 0.05 * motion.seated + 0.05 * working + 0.137 * reachForward + 0.035 * balancing;
+  bones.root.position.y -= (0.2275 + 0.023 * act) * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
+  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.137 * reachForward + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
   turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
@@ -464,7 +491,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
       if (stance) { target.copy(foot.plant); footHeading.copy(foot.heading); }
       else {
         const t = (step - 0.55) / 0.45;
-        const landing = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.316 + (1 - t) * 0.522));
+        // Lead the actual trajectory. A waiter can face the table while
+        // sidestepping along the aisle, or back out after serving.
+        const travel = motion.travel ?? forward;
+        const landing = restTarget.clone().addScaledVector(travel, length * (0.2765 + (1 - t) * 0.45));
         landing.y = support(landing.x, landing.z) + ankleHeight; foot.landing = landing;
         target.copy(foot.start).lerp(landing, t * t * (3 - 2 * t)); target.y += Math.sin(t * Math.PI) ** 2 * 0.10;
         footHeading.copy(foot.heading).slerp(heading, t);
@@ -475,6 +505,25 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
       foot.stance = stance;
       target.lerp(restTarget, 1 - motion.walk);
     } else { foot.plant.copy(restTarget); foot.stance = stance; }
+    if (service && motion.walk > 0.02) {
+      // A hard corner can strand the previous foot behind the body. Limit
+      // the reach relative to the rotated hip and let the toe roll free.
+      const hipX = forward.z, hipZ = -forward.x;
+      const lateral = (target.x - group.position.x) * hipX + (target.z - group.position.z) * hipZ;
+      const outside = lateral - sign * clamp(lateral * sign, 0.045, 0.216);
+      if (outside) {
+        target.x -= outside * hipX;
+        target.z -= outside * hipZ;
+        if (stance) foot.plant.copy(target);
+      }
+      const dx = target.x - restTarget.x, dz = target.z - restTarget.z;
+      const extent = Math.hypot(dx, dz), reach = 0.368;
+      if (extent > reach) {
+        target.x = restTarget.x + dx * reach / extent;
+        target.z = restTarget.z + dz * reach / extent;
+        if (stance) foot.plant.copy(target);
+      }
+    }
     const seatedTarget = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.40));
     seatedTarget.y = support(seatedTarget.x, seatedTarget.z) + ankleHeight;
     target.lerp(seatedTarget, motion.seated);

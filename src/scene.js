@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { workshop } from './workshop.js';
+import { diningRoom } from './dining.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
-import { sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, mealCycle } from './serviceMotion.js';
+import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -113,9 +115,8 @@ export function createScene(container, callbacks = {}) {
   }
   function cyl(parent, radius, h, mat, x = 0, y = h / 2, z = 0, vertices = 12, top = radius) { return addMesh(parent, new THREE.CylinderGeometry(top, radius, h, vertices), mat, x, y, z); }
   function sphere(parent, radius, mat, x, y, z, detail = 0) { return addMesh(parent, new THREE.IcosahedronGeometry(radius, detail), mat, x, y, z); }
-  function legs(group, top, spread = 0.3, mat = palette.darkwood) {
-    for (const x of [-spread, spread]) for (const z of [-spread, spread]) box(group, 0.065, top, 0.065, mat, x, top / 2, z);
-  }
+  const craft = workshop(addMesh);
+  const dining = diningRoom({ material, painted, palette, box, softBox, cyl, addMesh, craft });
   function stem(group, x = 0, y = 0.9, z = 0) {
     cyl(group, 0.018, 0.25, palette.leaf, x, y + 0.11, z, 5);
     for (let i = 0; i < 5; i++) sphere(group, 0.048, palette.red, x + Math.cos(i * TAU / 5) * 0.043, y + 0.25, z + Math.sin(i * TAU / 5) * 0.043);
@@ -160,18 +161,16 @@ export function createScene(container, callbacks = {}) {
     }
     wallTrim(group,0.5,0,z,Math.PI/2);
   }
-  function model(type, color, connections=null) {
+  function model(type, color, connections = null, seed = 0, seats) {
     const g = new THREE.Group();
-    const upholstery = color ? material(color) : palette.red;
     switch (type) {
-      case 'table':
-        legs(g, 0.76, 0.3); box(g, 0.91, 0.1, 0.91, palette.lightwood, 0, 0.79, 0);
-        box(g, 0.16, 0.015, 0.2, palette.cream, 0.21, 0.851, 0.16);
-        cyl(g, 0.055, 0.12, upholstery, -0.07, 0.9, -0.07, 8); stem(g, -0.07, 0.95, -0.07); break;
-      case 'chair':
-        legs(g, 0.45, 0.18); box(g, 0.49, 0.075, 0.48, palette.lightwood, 0, 0.47, 0); box(g, 0.45, 0.045, 0.42, upholstery, 0, 0.53, -0.01);
-        for (const x of [-0.205, 0.205]) box(g, 0.055, 0.62, 0.055, palette.lightwood, x, 0.73, -0.21);
-        box(g, 0.45, 0.32, 0.065, upholstery, 0, 0.89, -0.21); break;
+      case 'table': dining.table(g, color, seed, seats); break;
+      case 'chair': {
+        const seat = new THREE.Group();
+        seat.position.z = chairInset;
+        g.add(seat); dining.chair(seat, color);
+        break;
+      }
       case 'stove': case 'oven':
         cabinet(g); box(g, 0.74, 0.42, 0.035, palette.black, 0, 0.4, 0.427); box(g, 0.6, 0.29, 0.042, material('#48514d'), 0, 0.42, 0.448);
         box(g, 0.61, 0.035, 0.055, palette.steel, 0, 0.65, 0.475);
@@ -472,14 +471,23 @@ export function createScene(container, callbacks = {}) {
   function syncObjects() {
     const ids=new Set();
     const structure=new Map((game?.objects||[]).filter(data=>architectural(data.type)).map(data=>[cellKey(data.x,data.z),data]));
+    const settings = new Map();
+    const tables = game.objects.filter(item => item.type === 'table');
+    for (const table of tables) settings.set(table.id, []);
+    for (const chair of game.objects) if (chair.type === 'chair') {
+      const table = tables.find(t => Math.abs(t.x - chair.x) + Math.abs(t.z - chair.z) === 1);
+      if (table) settings.get(table.id).push(Math.atan2(chair.x - table.x, chair.z - table.z) - angle(table.rotation));
+    }
     for(const data of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
-      ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections)].join(':');
+      ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections),settings.get(data.id)?.join('/')].join(':');
       let group=objects.get(data.id);
       if(group?.userData.signature===signature) { group.userData.data = data; continue; }
       furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
       if(group) { clearChildren(group); objectLayer.remove(group); }
-      group=model(data.type,data.color,connections); group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(data.rotation);
+      const seed = Number(data.id.split('-').at(-1)) || 0;
+      group = model(data.type, data.color, connections, seed, settings.get(data.id));
+      group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(data.rotation);
       group.userData={objectId:data.id,signature,data}; objectLayer.add(group); objects.set(data.id,group);
     }
     for (const [id, group] of objects) if (!ids.has(id)) {
@@ -557,9 +565,25 @@ export function createScene(container, callbacks = {}) {
   }
   function syncService(reset) {
     hearth.update(game, objects, reset);
+    const occupied = new Map();
     for (const group of actors) {
       const u = group.userData;
       u.plan = servicePlan(game, u.data, findObject, findWare);
+      if (u.plan.seat && (u.plan.seated || u.data.state === 'arriving' ||
+        (u.data.timer < 1 && !u.data.toiletReached))) {
+        const { fx, fz } = u.plan.seat;
+        occupied.set(u.data.seatId, Math.atan2(fx, fz));
+      }
+    }
+    // Chairs can be built at any angle. Turn a reserved chair toward its
+    // table while in use, preserving the player's stored orientation.
+    for (const chair of objects.values()) {
+      const data = chair.userData.data;
+      if (data.type !== 'chair') continue;
+      const yaw = occupied.get(data.id) ?? angle(data.rotation);
+      if (Math.abs(Math.sin((chair.rotation.y - yaw) * 0.5)) > 0.0001) {
+        chair.rotation.y = yaw; furnishingsDirty = true;
+      }
     }
   }
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
@@ -579,7 +603,7 @@ export function createScene(container, callbacks = {}) {
         x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,
       });
       u.resetPlacement = false;
-      updateCharacter(group, { dt, ...placement, moving, seated, tableDistance, paused, support: groundAt, service });
+      updateCharacter(group, { dt, ...placement, moving: placement.moving && (moving || !u.isStaff), seated, tableDistance, paused, support: groundAt, service });
       if (!u.isStaff && u.data.wareId) serveBite(group);
       u.indicator.visible = Boolean(u.data.blocked || u.data.exitBlocked);
       if (u.indicator.visible) {
@@ -696,7 +720,7 @@ export function createScene(container, callbacks = {}) {
       const skipContents = node => node.userData.supply;
       if (wallsDirty) batches.replace('architecture', walls, skipContents);
       if (furnishingsDirty) {
-        contactField(occlusion.image, game.objects);
+        contactField(occlusion.image, game.objects, objects);
         occlusion.needsUpdate = true;
         batches.replace('furnishings', furnishings, skipContents);
       }
