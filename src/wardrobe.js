@@ -279,6 +279,8 @@ function tailor(template, style, detail) {
     finishData[3 * i + 2] = fibre;
   }
 
+  // Both elbows follow the optional guest thumbs in createCharacter.
+  const firstElbow = style.staff ? asset.bones.length : bones.thumbR + 1;
   const shoulders = [], locks = [], wisps = [], cheeks = [];
   function extend(channel) {
     const larger = new Float32Array(channel.length + 3 * 1024);
@@ -305,14 +307,14 @@ function tailor(template, style, detail) {
     if (motion) {
       jaw[k] = motion[0] / 1000; jaw[k + 1] = motion[1] / 1000; jaw[k + 2] = motion[2] / 1000;
     }
-    const arm = joint === 'sleeve' && y < (style.longSleeve ? 850 : 1122);
+    const arm = joint === 'sleeve' && !fiber;
     const hand = joint === 'handL' || joint === 'handR' || joint === 'thumbL' || joint === 'thumbR';
     if (c === brass) {
       finishData[k] = 0.27; finishData[k + 1] = 0.79;
     } else {
       finishData[k] = arm || hand ? 0.6 : polish; finishData[k + 2] = fiber;
     }
-    let a = joint, b = 'root', w = 0;
+    let a = joint, b = 'root', w = 0, support = 0;
     if ((joint === 'trunk' || joint === 'sleeve') && y > 1240 && abs(x) > 147 && abs(x) < 261) shoulders.push(index);
     if (joint === 'face') {
       a = 'head'; cheeks.push(index);
@@ -330,12 +332,22 @@ function tailor(template, style, detail) {
       else { a = 'chest'; b = 'neck'; w = blend(1360, 1440, y) * (1 - blend(64, 130, abs(x))); }
     } else if (joint === 'sleeve') {
       const side = x < 0 ? 'L' : 'R';
-      if (y >= 1135) { a = 'chest'; b = 'upperArm' + side; w = 1 - blend(1220, 1410, y - (abs(x) - 227) * 0.34); }
-      else if (y < 870) { a = 'forearm' + side; b = 'hand' + side; w = 1 - blend(790, 870, y); }
-      else { a = 'upperArm' + side; b = 'forearm' + side; w = 1 - blend(1005, 1135, y); }
+      if (y >= 1135) {
+        a = 'chest'; b = 'upperArm' + side;
+        w = 1 - blend(1220, 1410, y - (abs(x) - 227) * 0.34);
+        // Keep the inside seam near the chest when the arm lifts.
+        w *= 1 - 0.63 * (1 - blend(175, 255, abs(x))) * gaussian((y - 1181) / 44);
+      } else if (y < 870) {
+        a = 'forearm' + side; b = 'hand' + side; w = 1 - blend(790, 870, y);
+      } else {
+        a = 'upperArm' + side; b = 'forearm' + side;
+        w = 1 - blend(1005, 1135, y - (abs(x) - 305) * 0.05);
+        // Transfer equal shares from both bones to the half-angle joint.
+        support = Math.min(w, 1 - w, 0.34);
+      }
     }
-    skinIndex.push(bones[a], bones[b], 0, 0);
-    skinWeight.push(1 - w, w, 0, 0);
+    skinIndex.push(bones[a], bones[b], support ? firstElbow + Number(x > 0) : 0, 0);
+    skinWeight.push(1 - w - support, w - support, 2 * support, 0);
     return index;
   }
 
@@ -1376,12 +1388,13 @@ function shirtBody({ surface }, { shirt, cut, broad, formal, staff, weave }) {
 function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve, weave }) {
   const trim = shade(shirt, 0.68);
   const cuff = staff || formal ? linen : shade(shirt, longSleeve ? 0.64 : 1.24);
-  // One continuous surface from the hand pads to the shoulder. The final
-  // column below lets the palm widen at the knuckles without adding depth.
+  // One continuous surface from the hand pads to the shoulder. The last
+  // column sets depth independently of width at the palm and forearm.
+  const warm = skin.clone().multiply(new Color().setRGB(1.08, 0.88, 0.84));
   const palm = [
     [701, 350, 0, 33, skin], [707, 350, 29, 33, skin, 13],
     [715, 350, 39, 32, skin, 20], [737, 349, 41, 30, skin, 25],
-    [771, 349, 39, 24, skin, 26], [804, 345, 32, 21, skin, 27], [825, 344, 34, 18, skin, 30],
+    [771, 349, 39, 24, skin, 26], [804, 345, 32, 21, skin, 27], [825, 344, 34, 18, shade(skin, 0.92), 30],
   ];
   const arm = longSleeve ? [
     [843, 342, 36, 17, skin], [850, 341, 37, 17, trim], [854, 341, 46, 17, cuff], [894, 334, 49, 14, cuff],
@@ -1389,31 +1402,39 @@ function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve, w
     [958, 325, 64, 10], [1003, 317, 67, 8], [1037, 310, 65, 5], [1062, 306, 69, 2],
     [1080, 302, 66, 1], [1103, 296, 68, 0], [1132, 287, 67, 1],
   ] : [
-    [847, 341, 37, 17, skin], [891, 335, 43, 15, skin],
-    [954, 324, 51, 10, skin], [991, 318, 55, 9, skin], [1027, 312, 55, 7, skin],
-    [1052, 307, 53, 4, skin], [1070, 305, 54, 2, skin], [1094, 299, 57, 0, skin],
-    [1120, 293, 58, 0, shade(skin, 0.76)], [1124, 291, 68, 0, shade(cuff, 0.47)],
-    [1130, 290, 73, 0, cuff], [1156, 281, 73, 1, cuff], [1162, 280, 69, 1, trim],
+    [848, 341, 37, 17, skin, 36], [891, 335, 43, 15, skin],
+    [954, 324, 52, 10, skin, 50], [986, 320, 56, 9, skin, 54], [1016, 314, 56, 7, skin, 55],
+    [1046, 309, 56, 4, tint(skin, warm, 0.55)], [1070, 305, 53, 3, shade(warm, 0.94)], [1102, 297, 61, 1, tint(skin, warm, 0.5)],
+    [1129, 290, 63, 1, shade(skin, 0.68)], [1133, 289, 68, 1, shade(cuff, 0.47)],
+    [1143, 285, 74, 1, cuff], [1164, 279, 75, 1, cuff], [1170, 278, 70, 1, trim],
   ];
-  const rows = [...palm, ...arm, [1177, 277, 73, 0], [1216, 266, 74, 0], [1251, 255, 78, 0],
+  const rows = [...palm, ...arm, [1183, 275, 74, 0], [1216, 266, 74, 0], [1251, 255, 78, 0],
     [1287, 237, 81, 0], [1319, 218, 80, 0], [1350, 207, 74, 0],
     [1373, 195, 61, 0], [1387, 189, 50, 0], [1394, 175, 0, 0]];
   for (const s of sides) surface(rows.length, 10, (i, u) => {
     const [y, center, r, depth, c = shirt, pad] = rows[i];
     if (!r && u) return null;
-    const a = tau * u, x = sin(a), z = cos(a), outside = s * x;
-    const cloth = y > 1120 || (longSleeve && y >= 850);
-    const crease = cloth ? (1 - blend(1160, 1310, y)) * sin(a * 3 + y / 41) : 0;
+    // Stagger the ring above the elbow to soften the outer contour.
+    const roll = y === 1102 ? 0.2 : 0;
+    const a = tau * u + roll, x = sin(a), z = cos(a), outside = s * x;
+    const cloth = y > 1132 || (longSleeve && y >= 850);
+    const crease = cloth ? (1 - blend(1160, 1310, y)) * sin(a * 3 + y / 41)
+      * (longSleeve ? blend(850, 884, y) : blend(1136, 1170, y)) : 0;
     const tucked = cloth && longSleeve && [926, 1037, 1080].includes(y);
-    const shape = r * (1 + (cloth ? 0.053 : 0.022) * crease + 0.023 * broad - 0.058 * blend(1070, 1230, y));
+    // Round the thumb side and leave a flatter edge along the ulna.
+    const muscle = cloth ? 0 : blend(836, 974, y) * (1 - blend(1002, 1070, y));
+    const ridge = muscle * Math.max(0, 0.83 * outside - 0.56 * z) ** 3;
+    const ulna = muscle * Math.max(0, -0.7 * outside - 0.71 * z) ** 4;
+    const shape = r * (1 + 0.053 * crease + 0.023 * broad - 0.058 * blend(1070, 1230, y)) + 3.5 * ridge;
     const fold = crease * 0.136 - (tucked ? 0.22 : 0);
     const shadow = 0.16 * Math.max(0, -outside) * blend(1040, 1250, y) * (1 - blend(1250, 1340, y));
-    const hue = shade(c, 0.96 + fold - shadow + outside * 0.048);
-    const drape = (y < 1250 ? 0.14 : -0.10) * r * outside * blend(810, 880, y);
+    const wristCrease = y === 825 ? 0.12 * Math.max(z, 0) : 0;
+    const hue = shade(c, 0.96 + fold - shadow + outside * 0.048 + 0.115 * ridge - 0.17 * ulna - wristCrease);
+    const drape = (y < 1250 ? 0.14 + 0.09 * blend(1080, 1130, y) : -0.10) * r * outside * blend(810, 880, y);
     const thickness = pad ? pad * z + 6 * outside * (1 - blend(740, 820, y)) : z * shape * (cloth ? 1.04 : 1);
-    const tag = cloth ? piece(y < (longSleeve ? 900 : 1163) ? rib : weave, u + 0.05, 393) : 0;
+    const tag = cloth ? piece(y < (longSleeve ? 900 : 1171) ? rib : weave, u + 0.05, 393) : 0;
     return [s * (center - 5 * blend(1180, 1330, y)) + x * shape, y + drape + 7 * crease + (tucked ? 10 * z : 0),
-      depth + thickness, hue, 'sleeve', 0, undefined, tag];
+      depth + thickness - 2 * ridge, hue, 'sleeve', 0, undefined, tag];
   });
 }
 

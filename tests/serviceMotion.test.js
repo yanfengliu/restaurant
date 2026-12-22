@@ -162,6 +162,39 @@ test('single step advances one service beat only while paused and retains the fr
   assert.equal(game.guests[0].state, 'eating');
 });
 
+test('the elbows retain their outer contour through the sandwich lift and bite', () => {
+  const game = createGame();
+  tick(game, 23);
+  const guest = game.guests[0];
+  for (const detail of [false, true]) {
+    const diner = createCharacter(guest, false, detail);
+    const { mesh, bones } = diner.userData, { position } = mesh.geometry.attributes;
+    try {
+      for (const progress of [1.27, 1.68]) {
+        const meal = mealCycle({ ...guest, timer: Math.floor(progress * 4) / 4 });
+        updateCharacter(diner, { snap: true, seated: true, tableDistance: 1 - chairInset,
+          service: { clock: 23 + progress, progress, meal, action: 'sandwich' } });
+        for (const side of ['L', 'R']) {
+          const joint = name => bones[name + side].getWorldPosition(new Vector3());
+          const elbow = joint('forearm'), sign = side === 'L' ? -1 : 1;
+          // Measure the posed surface along the outside bisector of the bend.
+          const out = elbow.clone().sub(joint('upperArm')).normalize()
+            .add(elbow.clone().sub(joint('hand')).normalize()).normalize();
+          const point = new Vector3();
+          let depth = -Infinity;
+          for (let i = 0; i < position.count; i++) {
+            if (sign * position.getX(i) < 0.22 || position.getY(i) < 1.025 || position.getY(i) > 1.113) continue;
+            mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).sub(elbow);
+            depth = Math.max(depth, point.dot(out));
+          }
+          // Bare elbows have a bind radius of 53 mm. Allow for a thicker sleeve.
+          assert.ok(depth > 0.035 && depth < 0.072, side + ' elbow depth ' + depth + ' at ' + progress);
+        }
+      }
+    } finally { diner.userData.disposeCharacter(); }
+  }
+});
+
 test('a diner holds the sandwich with both palms and returns it to the same plate between bites', () => {
   const game = createGame();
   tick(game, 23);

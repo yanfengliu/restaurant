@@ -39,7 +39,7 @@ test('both arms follow a meal from the approaching server to the last bite and r
           const hand = u.bones['hand' + side];
           const palm = u.palms[side].clone().applyMatrix4(hand.matrixWorld);
           // A correct fork pose alone misses a flip inside the sleeve.
-          const rotations = ['upperArm', 'forearm', 'hand'].map(part => u.bones[part + side].quaternion.clone());
+          const rotations = ['upperArm', 'elbow', 'forearm', 'hand'].map(part => u.bones[part + side].quaternion.clone());
           rotations.push(u.bones['forearm' + side].getWorldQuaternion(new Quaternion()));
           const prev = previous[side];
           if (prev) {

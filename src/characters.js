@@ -52,6 +52,15 @@ export function createCharacter(data, isStaff = true, detail = false) {
       inverses.push(inverse.multiply(inverses[hand]));
     }
   }
+  // Share the forearm pivot and bind pose. These siblings support the
+  // elbow surface through a deep bend without moving the wrist or hand.
+  for (const side of ['L', 'R']) {
+    const forearm = names['forearm' + side], joint = bones[forearm].clone(false);
+    joint.name = 'elbow' + side;
+    bones[forearm].parent.add(joint);
+    bones.push(joint);
+    inverses.push(inverses[forearm].clone());
+  }
   const skeleton = new THREE.Skeleton(bones, inverses);
   mesh.updateMatrixWorld(true); mesh.bind(skeleton, new THREE.Matrix4()); skeleton.computeBoneTexture();
   // This envelope includes the inspected poses, interpolations, and the bounded
@@ -865,6 +874,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // surface each frame against grass/floor, rather than trusting bind endpoints.
   groundCharacter(group, support);
   serviceArms(group, heading, forward, tableDistance, service);
+  for (const side of ['L', 'R']) {
+    const forearm = bones['forearm' + side], bind = rest[names[forearm.name]];
+    bones['elbow' + side].quaternion.copy(bind.quaternion).slerp(forearm.quaternion, 0.5);
+  }
   if (bones.thumbL) {
     oppose(bones.thumbL, 'L', motion.hold?.left, motion.hold?.grip);
     oppose(bones.thumbR, 'R', motion.hold?.right, motion.hold?.grip);
@@ -937,5 +950,6 @@ export function characterSourceVertex(group, index) {
 // Clothing and hair vary by person. The shared Blender core stays fixed.
 export const characterMetrics = Object.freeze({
   bodyVertices: asset.positions.length / 3, baseCompiledVertices: template.positions.length / 3,
-  baseTriangles: template.indices.length / 3, bones: asset.bones.length, guestBones: asset.bones.length + 2, bodyDrawCalls: 1, indicatorDrawCalls: 1,
+  baseTriangles: template.indices.length / 3, bones: asset.bones.length + 2, guestBones: asset.bones.length + 4,
+  bodyDrawCalls: 1, indicatorDrawCalls: 1,
 });
