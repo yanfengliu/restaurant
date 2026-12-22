@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
@@ -53,6 +54,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const materials = new Map(), geometries = new Set(), textures = new Set(), characters = new Set();
   const modelBaseHeights = new Map();
   const thumbnailCache=new Map();let thumbnailTarget=null;
+  const openings = fixtures(batches);
   const machines = [];
   let syncHoods, syncGauges;
   const objects = new Map(), people = new Map(), floorMeshes = new Map(), tableProps = new Map(), stockProps=new Map(), wareProps=new Map();
@@ -122,6 +124,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const tools = { material, painted, palette, box, softBox, cyl, addMesh, craft };
   const dining = diningRoom(tools);
   const line = kitchen(tools);
+  const fabric = architecture(tools);
+  const shade = material('#000000', { colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
   function stem(group, x = 0, y = 0.9, z = 0) {
     cyl(group, 0.018, 0.25, palette.leaf, x, y + 0.11, z, 5);
     for (let i = 0; i < 5; i++) sphere(group, 0.048, palette.red, x + Math.cos(i * TAU / 5) * 0.043, y + 0.25, z + Math.sin(i * TAU / 5) * 0.043);
@@ -145,28 +149,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     for (const x of [-0.33, 0.33]) for (const z of [-0.3, 0.3]) box(group, 0.07, 0.12, 0.07, palette.black, x, 0.06, z);
   }
-  function brickwork(group, bottom, top, length=1, x=0, z=0, rotationY=0) {
-    const wall=box(group,length,top-bottom,0.18,palette.brick,x,(bottom+top)/2,z),uv=wall.geometry.attributes.uv;
-    wall.rotation.y=rotationY;
-    for(let i=0;i<uv.count;i++){uv.setX(i,uv.getX(i)*length);uv.setY(i,(uv.getY(i)*(top-bottom)+bottom)/2.56);}
-  }
-  function wallTrim(group,length=1,x=0,z=0,rotationY=0) {
-    box(group,length+0.025,0.14,0.27,palette.masonryTrim,x,2.61,z).rotation.y=rotationY;
-    box(group,length+0.01,0.14,0.23,palette.masonryTrim,x,0.11,z).rotation.y=rotationY;
-  }
-  function wallArm(group,type,direction){
-    const z=direction*0.25;
-    if(type==='wall')brickwork(group,0.05,2.56,0.5,0,z,Math.PI/2);
-    else if(type==='window'){
-      brickwork(group,0.05,0.65,0.5,0,z,Math.PI/2);brickwork(group,2.31,2.56,0.5,0,z,Math.PI/2);
-      box(group,0.04,1.55,0.5,palette.glass,0,1.48,z);
-      for(const y of [0.67,1.21,1.76,2.3])box(group,0.12,0.055,0.5,palette.white,0,y,z);
-    }else{
-      brickwork(group,2.4,2.56,0.5,0,z,Math.PI/2);box(group,0.26,0.12,0.5,palette.white,0,2.36,z);
-    }
-    wallTrim(group,0.5,0,z,Math.PI/2);
-  }
-  function model(type, color, connections = null, seed = 0, seats) {
+  function model(type, color, connections = [], seed = 0, seats, elevation) {
     const g = new THREE.Group();
     switch (type) {
       case 'table': dining.table(g, color, seed, seats); break;
@@ -209,27 +192,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         box(g, 0.9, 0.35, 0.5, palette.wood, 0, 0.22, 0); box(g, 0.77, 0.025, 0.38, palette.soil, 0, 0.405, 0);
         for (let i = -3; i <= 3; i++) box(g, 0.055, 0.37, 0.04, palette.lightwood, i * 0.125, 0.23, 0.26);
         for (let i = 0; i < 7; i++) stem(g, -0.33 + (i % 4) * 0.21, 0.35, (i % 2 ? -1 : 1) * 0.1); break;
-      case 'wall':
-        if(connections?.length>=2){
-          for(const {x,z} of connections){const r=x===0?Math.PI/2:0;brickwork(g,0.05,2.56,0.5,x*0.25,z*0.25,r);wallTrim(g,0.5,x*0.25,z*0.25,r);}
-        }else{
-          const r=connections?.[0]?.z?Math.PI/2:0;
-          brickwork(g,0.05,2.56,1,0,0,r);wallTrim(g,1,0,0,r);
-        }break;
-      case 'door':
-        for(const x of [-0.44,0.44])box(g,0.12,2.55,0.25,palette.white,x,1.3,0);
-        brickwork(g,2.4,2.56);box(g,0.95,0.12,0.26,palette.white,0,2.36,0);
-        box(g,0.7,2.23,0.08,palette.brickDark,0,1.15,0);box(g,0.53,1.08,0.095,palette.glass,0,1.66,0);
-        for(const x of [-0.28,0,0.28])box(g,0.035,1.13,0.12,palette.white,x,1.66,0);
-        for(const y of [1.1,1.65,2.2])box(g,0.6,0.035,0.12,palette.white,0,y,0);
-        box(g,0.53,0.7,0.1,palette.wood,0,0.48,0);sphere(g,0.045,palette.brass,0.25,1.03,0.1);wallTrim(g);break;
-      case 'window':
-        brickwork(g,0.05,0.65);brickwork(g,2.31,2.56);
-        for(const x of [-0.45,0.45])box(g,0.1,1.65,0.18,palette.brick,x,1.48,0);
-        box(g,0.73,1.55,0.04,palette.glass,0,1.48,0);
-        for(const x of [-0.38,0,0.38])box(g,0.055,1.65,0.12,palette.white,x,1.48,0);
-        for(const y of [0.67,1.21,1.76,2.3])box(g,0.83,0.055,0.12,palette.white,0,y,0);
-        box(g,0.92,0.09,0.32,palette.white,0,0.65,0);wallTrim(g);break;
+      case 'wall': case 'window': case 'door': fabric.wall(g, type, connections, elevation); break;
       case 'divider':
         box(g, 0.94, 0.85, 0.14, palette.wood, 0, 0.45, 0); box(g, 1, 0.065, 0.21, palette.lightwood, 0, 0.91, 0);
         for (const x of [-0.4, 0.4]) box(g, 0.11, 0.94, 0.19, palette.darkwood, x, 0.5, 0); break;
@@ -237,18 +200,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       case 'lamp':
         cyl(g, 0.22, 0.055, palette.black, 0, 0.045, 0, 12); cyl(g, 0.035, 1.4, palette.brass, 0, 0.74, 0, 8); cyl(g, 0.3, 0.32, palette.cream, 0, 1.52, 0, 8, 0.17);
         sphere(g, 0.09, material('#ffdd94', { emissive: '#d89e38', emissiveIntensity: 0.4 }), 0, 1.4, 0); break;
-      case 'painting':
-        box(g, 0.73, 0.69, 0.08, palette.darkwood, 0, 1.12, 0); box(g, 0.62, 0.58, 0.025, palette.cream, 0, 1.12, 0.055);
-        box(g, 0.52, 0.28, 0.015, material('#7e9c93'), 0, 1.04, 0.073); sphere(g, 0.11, material('#d9a85d'), 0.14, 1.25, 0.09); box(g, 0.18, 0.2, 0.018, material('#596b68'), -0.1, 1.02, 0.09);
-        for (const child of g.children) {child.position.z-=0.42;child.position.y+=0.55;} break;
-      case 'clock':
-        const clockFace = cyl(g, 0.28, 0.07, palette.darkwood, 0, 1.24, 0, 24); clockFace.rotation.x = Math.PI / 2;
-        const face = cyl(g, 0.235, 0.012, palette.cream, 0, 1.24, 0.044, 24); face.rotation.x = Math.PI / 2;
-        box(g, 0.024, 0.18, 0.02, palette.black, 0, 1.3, 0.06); const hand = box(g, 0.13, 0.022, 0.022, palette.black, 0.05, 1.24, 0.06); hand.rotation.z = -0.4;
-        for (const child of g.children) {child.position.z-=0.42;child.position.y+=0.55;} break;
+      case 'painting': fabric.painting(g); break;
+      case 'clock': fabric.timepiece(g); break;
       default: cabinet(g);
     }
-    if(['window','door'].includes(type))for(const connection of connections||[])if(connection.z)wallArm(g,type,connection.z);
     if(!modelBaseHeights.has(type))modelBaseHeights.set(type,new THREE.Box3().setFromObject(g).min.y);
     return g;
   }
@@ -329,10 +284,14 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     if (['checker','tile','tiles','kitchen'].includes(tile.style) && (tile.x + tile.z) % 2) col.multiplyScalar(tile.style === 'checker' ? 0.49 : 0.92); else col.offsetHSL(0,0,variance);
     return material(`#${col.getHexString()}`);
   }
-  function floorTile(tile, structure = new Set(), mode = view, inRoom = false) {
+  function floorTile(tile, structure = new Set(), mode = view, inRoom = false, edge = false) {
     const group=new THREE.Group();group.position.set(tile.x+0.5,0,tile.z+0.5);group.userData={tile:{x:tile.x,z:tile.z}};
-    const west=structure.has(cellKey(tile.x-1,tile.z))?0.5:0,east=structure.has(cellKey(tile.x+1,tile.z))?0.5:0;
-    const north=structure.has(cellKey(tile.x,tile.z-1))?0.5:0,south=structure.has(cellKey(tile.x,tile.z+1))?0.5:0;
+    // Most wall tiles already include flooring in old saves. Stop at the
+    // external face of the plinth instead of exposing half a tile of parquet.
+    const margin = (x, z) => structure.has(cellKey(x, z)) ? 0.5
+      : edge && surfaceHeight(x, z) < 0.1 ? -0.364 : 0;
+    const west = margin(tile.x - 1, tile.z), east = margin(tile.x + 1, tile.z);
+    const north = margin(tile.x, tile.z - 1), south = margin(tile.x, tile.z + 1);
     const source = tileMaterial(tile, mode);
     const base = box(group, 1 + west + east, 0.09, 1 + north + south, inRoom ? floorFinish(source) : source, (east - west) / 2, 0.055, (south - north) / 2);
     base.castShadow = false;
@@ -346,7 +305,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       uv1.setXY(i, x / 24, 1 - z / 24);
     }
     base.geometry.setAttribute('uv1', uv1);
-    if((tile.style==='wood'||!tile.style)&&mode!=='decor'&&mode!=='hygiene'){
+    if(!edge&&(tile.style==='wood'||!tile.style)&&mode!=='decor'&&mode!=='hygiene'){
       const seam=material('#9b7957',{transparent:true,opacity:0.38});
       for(const x of [-0.25,0.25])box(group,0.009,0.003,0.995,seam,x,0.101,0);
       box(group,0.495,0.003,0.009,seam,-0.25,0.102,(tile.x+tile.z)%2?0.2:-0.22);
@@ -357,14 +316,17 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function syncFloors() {
     const tiles=game?.floors || [];
     const structure=new Set((game?.objects||[]).filter(data=>architectural(data.type)).map(data=>cellKey(data.x,data.z)));
-    const signature = `${view}:${view === 'hygiene' && game?.stats?.cleanliness > 60}:${tiles.map(t=>`${t.x},${t.z},${t.style}`).join(';')}:${[...structure].join(';')}`;
+    const rim = new Set(game.objects.filter(d => d.type === 'window' || d.type === 'wall').map(d => cellKey(d.x, d.z)));
+    const signature = `${view}:${view === 'hygiene' && game?.stats?.cleanliness > 60}:${tiles.map(t=>`${t.x},${t.z},${t.style}`).join(';')}:${[...structure].join(';')}:${[...rim].join(';')}`;
     if(signature===floorSignature) return; floorSignature=signature;
     clearChildren(floorLayer); floorMeshes.clear(); floorGrid.fill(0);
     // Only extend under bare walls. Overlapping floor tiles flicker at shallow angles.
-    for (const tile of tiles) structure.delete(cellKey(tile.x, tile.z));
-    for(const tile of tiles) {
-      const group=floorTile(tile,structure,view,true);
+    for (const tile of tiles) {
+      structure.delete(cellKey(tile.x, tile.z));
       floorGrid[24 * tile.z + tile.x] = 1;
+    }
+    for(const tile of tiles) {
+      const group = floorTile(tile, structure, view, true, rim.has(cellKey(tile.x, tile.z)));
       floorLayer.add(group); floorMeshes.set(cellKey(tile.x,tile.z),group);
     }
     batches.replace('floors', [floorLayer]);
@@ -417,6 +379,12 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function syncObjects() {
     const ids=new Set();
     const structure=new Map((game?.objects||[]).filter(data=>architectural(data.type)).map(data=>[cellKey(data.x,data.z),data]));
+    const hangings = new Set();
+    for (const item of game.objects) if (item.type === 'clock' || item.type === 'painting') {
+      const anchor = nearestWall(item);
+      if (anchor) hangings.add(anchor.wall.id);
+    }
+    const surfaces = elevations(structure, (x, z) => surfaceHeight(x, z) === 0.1, hangings);
     const settings = new Map();
     const tables = game.objects.filter(item => item.type === 'table');
     for (const table of tables) settings.set(table.id, []);
@@ -426,13 +394,13 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     for(const data of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
-      ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections),settings.get(data.id)?.join('/')].join(':');
+      ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
       let group=objects.get(data.id);
       if(group?.userData.signature===signature) { group.userData.data = data; continue; }
       furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
       if(group) { clearChildren(group); objectLayer.remove(group); }
       const seed = Number(data.id.split('-').at(-1)) || 0;
-      group = model(data.type, data.color, connections, seed, settings.get(data.id));
+      group = model(data.type, data.color, connections, seed, settings.get(data.id), surfaces.get(data.id));
       group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(data.rotation);
       group.userData={objectId:data.id,signature,data}; objectLayer.add(group); objects.set(data.id,group);
     }
@@ -627,6 +595,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
     }
     if (moved) syncChairs();
+    openings.draw(actors, time);
   }
   function syncTableProps() {
     if(game?.supplies){for(const group of tableProps.values()){clearChildren(group);propsLayer.remove(group);}tableProps.clear();return;}
@@ -758,7 +727,12 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         else furnishings.push(model);
       }
       const skipContents = node => node.userData.supply;
-      if (wallsDirty) batches.replace('architecture', walls, skipContents);
+      if (wallsDirty) {
+        const moving = node => ['entry-leaf', 'minute', 'hour'].includes(node.name);
+        batches.replace('architecture', walls, moving);
+        openings.rebuild(walls);
+        if (furnishingsDirty) batches.replace('light-blockers', sunlightShell(walls, shade));
+      }
       if (furnishingsDirty) {
         chairs.length = 0;
         for (const items of upholstery.values()) chairs.push(...items);
@@ -869,7 +843,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         if(tool.type==='HIRE')updateCharacter(ghost,{snap:true,support:(x,z)=>surfaceHeight(x-0.5,z-0.5)});
         if(['painting','clock'].includes(tool.itemType)){
           positionWallArt(ghost,{type:tool.itemType,x:cell.x,z:cell.z,rotation});
-          const wall=objects.get(ghost.userData.hostWallId);ghost.visible=ghost.visible&&(!wall||wall.scale.y>0.5);
+          const wall=objects.get(ghost.userData.hostWallId);ghost.visible=ghost.visible&&!wall?.userData.cut;
         }
         const good=validCell(cell.x,cell.z), m=material(good?'#8fc695':'#d67969',{transparent:true,opacity:0.58,depthWrite:false,roughness:0.7});
         if(tool?.type!=='HIRE')ghost.traverse(n=>{if(n.isMesh)n.material=m;});cursor.material=material(good?'#90c8a0':'#d67969',{transparent:true,opacity:0.4,depthWrite:false});
@@ -1038,15 +1012,20 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     for (const group of objects.values()) {
       const d=group.userData.data;
       if (!['wall','window','door'].includes(d.type)) continue;
-      const normalX=Math.sin(angle(d.rotation)), normalZ=Math.cos(angle(d.rotation));
-      const inFront=Math.abs(normalX)>0.7 ? (d.x+0.5-target.x)*(camera.position.x-target.x)>0 : (d.z+0.5-target.z)*(camera.position.z-target.z)>0;
-      const scale = wallMode === 'low' || (wallMode === 'cutaway' && (view === 'top' || inFront)) ? 0.13 : 1;
-      if (group.scale.y !== scale) { group.scale.y = scale; wallsDirty = true; }
+      // Judge a cut from the working side of the wall. Framing a doorway
+      // tightly can put the centre ray outside, a metre beyond the subject.
+      const alongX = d.rotation % 180 !== 0;
+      const side = Math.sign(alongX ? camera.position.x - target.x : camera.position.z - target.z);
+      const edge = alongX ? d.x + 0.5 - target.x : d.z + 0.5 - target.z;
+      const front = surfaceHeight(d.x + (alongX ? side : 0), d.z + (alongX ? 0 : side));
+      const inFront = side * edge > (front === 0.1 ? 1.25 : -0.46);
+      const low = wallMode === 'low' || (wallMode === 'cutaway' && (view === 'top' || inFront));
+      if (cutWall(group, low)) wallsDirty = true;
     }
     for(const group of objects.values()) {
       if(!['painting','clock'].includes(group.userData.data.type)) continue;
       const host=objects.get(group.userData.hostWallId);
-      const visible = !host || host.scale.y > 0.5;
+      const visible = !host?.userData.cut;
       if (group.visible !== visible) { group.visible = visible; wallsDirty = true; }
     }
   }

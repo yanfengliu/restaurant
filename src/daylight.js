@@ -52,7 +52,7 @@ export function daylight(scene, renderer, profile = 'lunch') {
   scene.add(new THREE.HemisphereLight('#fff5ea', '#ffbe9d', 0.78));
   const sun = new THREE.DirectionalLight(evening ? '#ffb477' : '#ffe1bc', evening ? 2.95 : 2.53);
   if (evening) sun.position.set(32, 14, 2);
-  else sun.position.set(-6, 26, -4);
+  else sun.position.set(-16, 18, -2);
   sun.target.position.set(12, 0, 12);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
