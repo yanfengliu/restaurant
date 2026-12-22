@@ -4,6 +4,7 @@ import { template, surfaceData, surfaceGeometry, gripArc } from './characterSurf
 import { graspHandle } from './turner.js';
 import { holdSandwich } from './sandwich.js';
 import { bitePose } from './cutlery.js';
+import { placeFoot } from './footwork.js';
 import { writeOrder, dressServer } from './orderPad.js';
 import asset from './assets/character.json' with { type: 'json' };
 
@@ -635,6 +636,14 @@ export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused =
     const acceleration = holding ? 26 : 48;
     const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     let remaining = turn;
+    // A half-turn has two equally short arcs. Commit to the next bend
+    // instead of letting the sign of a rounding error choose at each rate.
+    if (Math.abs(turn) > Math.PI - 0.018) {
+      const [a, b] = group.userData.data.path ?? [];
+      const cross = b ? (b.x - a.x) * Math.cos(heading) - (b.z - a.z) * Math.sin(heading) : 0;
+      const direction = Math.abs(motion.angularSpeed) > 0.58 ? motion.angularSpeed : Math.abs(cross) > 0.01 ? cross : 1;
+      if (turn * direction < 0) remaining -= Math.sign(turn) * 2 * Math.PI;
+    }
     for (let i = 0; i < steps; i++) {
       const speed = Math.sign(remaining) * Math.min(rate, Math.sqrt(1.75 * acceleration * Math.abs(remaining)), 21 * Math.abs(remaining));
       const previous = motion.angularSpeed || 0;
@@ -724,7 +733,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   }
   if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
   const turning = smooth(Math.abs(motion.angularSpeed || 0), 1.7, 6.5);
-  const length = 1.16 - 0.255 * turning;
+  const length = 1.16 - 0.18 * turning;
   if (!paused) motion.cycle = (motion.cycle + Math.min(distance, 0.4) / length) % 1;
   if (initial || distance > 1 || (!moving && motion.walk < 0.001 && motion.cycle !== 0.72)) {
     motion.feet = {};
@@ -815,68 +824,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   bones.thighL.updateWorldMatrix(false, true);
   bones.thighR.updateWorldMatrix(false, true);
   const heading = worldOrientation(group), forward = front.clone().applyQuaternion(heading);
-  const ankleHeight = 0.097;
+  const strideFrame = { heading, forward, length, moving, seated, service, support, dt };
   for (const [side, sign, offset] of [['L', -1, 0], ['R', 1, 0.5]]) {
-    const restTarget = new THREE.Vector3(sign * 0.112, 0, -0.005).applyMatrix4(group.matrixWorld);
-    restTarget.y = support(restTarget.x, restTarget.z) + ankleHeight;
-    const step = (motion.cycle + offset) % 1, stance = step < 0.55;
-    let foot = motion.feet[side];
-    if (!foot) foot = motion.feet[side] = { plant: restTarget.clone(), start: restTarget.clone(), stance, heading: heading.clone() };
-    let target = restTarget.clone(), footHeading = heading.clone();
-    if (motion.walk > 0.001) {
-      if (foot.stance && !stance) { foot.start.copy(foot.plant); foot.heading.copy(heading); }
-      if (!foot.stance && stance) {
-        foot.plant.copy(foot.target || foot.landing || restTarget); foot.heading.copy(heading);
-        foot.plant.y = support(foot.plant.x, foot.plant.z) + ankleHeight;
-      }
-      if (stance) { target.copy(foot.plant); footHeading.copy(foot.heading); }
-      else {
-        const t = (step - 0.55) / 0.45;
-        // Lead the actual trajectory. A waiter can face the table while
-        // sidestepping along the aisle, or back out after serving.
-        const travel = motion.travel ?? forward;
-        const landing = restTarget.clone().addScaledVector(travel, length * (0.2765 + (1 - t) * 0.45));
-        landing.y = support(landing.x, landing.z) + ankleHeight; foot.landing = landing;
-        target.copy(foot.start).lerp(landing, t * t * (3 - 2 * t)); target.y += Math.sin(t * Math.PI) ** 2 * 0.10;
-        footHeading.copy(foot.heading).slerp(heading, t);
-        // Let the heel rise behind the trailing toe, then lift the toe for landing.
-        const roll = 0.29 * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t) ** 2;
-        footHeading.multiply(new THREE.Quaternion().setFromAxisAngle(crossBody, roll));
-      }
-      foot.stance = stance;
-      target.lerp(restTarget, 1 - motion.walk);
-    } else { foot.plant.copy(restTarget); foot.stance = stance; }
-    if (service && motion.walk > 0.02) {
-      // A hard corner can strand the previous foot behind the body. Limit
-      // the reach relative to the rotated hip and let the toe roll free.
-      const hipX = forward.z, hipZ = -forward.x;
-      const lateral = (target.x - group.position.x) * hipX + (target.z - group.position.z) * hipZ;
-      const outside = lateral - sign * clamp(lateral * sign, 0.045, 0.216);
-      if (outside) {
-        target.x -= outside * hipX;
-        target.z -= outside * hipZ;
-        if (stance) foot.plant.copy(target);
-      }
-      const dx = target.x - restTarget.x, dz = target.z - restTarget.z;
-      const extent = Math.hypot(dx, dz), reach = 0.368;
-      if (extent > reach) {
-        target.x = restTarget.x + dx * reach / extent;
-        target.z = restTarget.z + dz * reach / extent;
-        if (stance) foot.plant.copy(target);
-      }
-    }
-    const seatedTarget = new THREE.Vector3(sign * 0.112, 0, 0.40).applyMatrix4(group.matrixWorld);
-    seatedTarget.y = support(seatedTarget.x, seatedTarget.z) + ankleHeight;
-    if (service?.clearSeat) {
-      // The last travelling heel cannot stay planted behind a cushion
-      // during the sidestep. Bring it through before flexing the knees.
-      const lag = restTarget.clone().sub(target).dot(forward);
-      if (lag > 0.028) target.addScaledVector(forward, (lag - 0.028) * service.clearSeat);
-    }
-    target.lerp(seatedTarget, motion.seated);
-    foot.target = target.clone();
-    solveLimb(bones[`thigh${side}`], bones[`shin${side}`], bones[`foot${side}`], target, forward);
-    setWorldOrientation(bones[`foot${side}`], footHeading.multiply(rest[names[`foot${side}`]].orientation));
+    const foot = placeFoot(group, side, sign, offset, strideFrame);
+    solveLimb(bones[`thigh${side}`], bones[`shin${side}`], bones[`foot${side}`], foot.target, forward);
+    setWorldOrientation(bones[`foot${side}`], foot.orientation.clone().multiply(rest[names[`foot${side}`]].orientation));
   }
   // Skinning can dip below rest bounds between key poses. Test the actual shoe
   // surface each frame against grass/floor, rather than trusting bind endpoints.
