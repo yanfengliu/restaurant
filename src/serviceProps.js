@@ -38,7 +38,10 @@ export function createUtensils({ box, cyl, softBox, material, palette }) {
       box(knife, 0.005, 0.048, 0.174, steel, 0, -0.02, 0.14);
       for (const action of ['clean', 'wash']) {
         const rag = hand(action);
-        softBox(rag, 0.16, 0.046, 0.13, 0.021, action === 'wash' ? brass : palette.sage, 0, -0.043, 0.031);
+        if (action === 'wash') {
+          softBox(rag, 0.118, 0.036, 0.086, 0.013, material('#edb94c'), 0, -0.04, 0.03);
+          softBox(rag, 0.117, 0.01, 0.085, 0.005, material('#14775c'), 0, -0.062, 0.03);
+        } else softBox(rag, 0.16, 0.046, 0.13, 0.021, palette.sage, 0, -0.043, 0.031);
       }
     } else {
       const menu = hand('menu', 'L');

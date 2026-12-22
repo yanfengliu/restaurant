@@ -1097,7 +1097,7 @@ function updateStaff(game, seconds) {
     } else if (member.task === 'dish-to-sink') {
       setWare(ware, 'washing', { staffId: member.id, sinkId: member.taskTarget, returnStorageId: ware.returnStorageId });
       member.task = 'dish-wash'; member.timer = 0;
-    } else if (member.task === 'dish-wash' && member.timer >= 4) {
+    } else if (member.task === 'dish-wash' && member.timer >= WASH_SECONDS) {
       setWare(ware, 'carriedClean', { staffId: member.id, returnStorageId: ware.returnStorageId });
       member.task = 'dish-return'; member.taskTarget = ware.returnStorageId; member.timer = 0; replanStaff(game, member);
     } else if (member.task === 'dish-return') {

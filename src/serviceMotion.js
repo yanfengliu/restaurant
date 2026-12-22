@@ -1,4 +1,5 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
+import { WASH_SECONDS } from './engine.js';
 import { panPlacement } from './kitchen.js';
 
 const { smoothstep: smooth, clamp } = MathUtils;
@@ -151,7 +152,11 @@ export function servicePlan(game, actor, findObject, findWare) {
       plan.look = guest; plan.action = 'write';
       break;
     case 'cleaning': plan.action = 'clean'; break;
-    case 'dish-wash': plan.action = 'wash'; break;
+    case 'dish-wash':
+      plan.action = 'wash';
+      plan.dish = findWare(actor.wareId);
+      plan.vessel = game.supplies.ware.find(w => w.id === actor.wareId)?.type;
+      break;
     case 'serving': {
       const table = guest && findObject(guest.tableId);
       if (!table) break;
@@ -268,19 +273,24 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const seated = plan.seated && resting;
   const progress = data.timer + fraction;
   const action = resting ? plan.action : '';
+  const sink = plan.look?.type === 'sink' && Boolean(plan.dish);
+  const washing = action === 'wash' && plan.dish;
   let yaw = direction, touch = 0, stepX = 0, stepZ = 0, handoff = null, gaze = 0, brace = null, corner = false;
   if (plan.look) {
     let goal = Math.atan2(plan.look.x - data.x, plan.look.z - data.z);
-    if (plan.dish && data.timer > 0) {
+    if (plan.dish && (data.timer > 0 || washing)) {
       const dx = plan.dish.x - x, dz = plan.dish.z - z;
       const distance = Math.hypot(dx, dz) || 1;
-      const t = clamp((progress - 0.25) / 0.5, 0, 1);
-      touch = smooth(t, 0.17, 0.98);
+      // Keep both feet at the bowl between set-down and pickup. Only
+      // release the rim once a hand is ready to brace the opposite side.
+      const t = washing ? 1 : clamp((progress - 0.25) / 0.5, 0, 1);
+      touch = washing ? 1 - smooth(progress, 0.025, 0.36) + smooth(progress, WASH_SECONDS - 0.49, WASH_SECONDS - 0.07)
+        : smooth(t, 0.17, 0.98);
       const collecting = data.task === 'machine-collect' || data.task === 'dish-collect';
       corner = collecting && plan.look.type === 'table' &&
         Math.abs(data.x - plan.look.x) === 1 && Math.abs(data.z - plan.look.z) === 1;
       const forward = smooth(t, 0.015, 0.88);
-      const advance = clamp(distance - (plan.rack ? 0.765 : 0.621), 0, plan.rack ? 0.22 : corner ? 0.486 : 0.61);
+      const advance = clamp(distance - (plan.rack ? 0.765 : sink ? 0.713 : 0.621), 0, plan.rack ? 0.22 : corner ? 0.486 : 0.61);
       stepX = advance * forward * dx / distance;
       stepZ = advance * forward * dz / distance;
       if (corner && distance > 1.34) {
@@ -293,7 +303,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
           z: plan.look.z + 0.5 - Math.sign(dz) * 0.414, weight: smooth(t, 0.16, 0.78) };
       }
       const span = Math.hypot(dx - stepX, dz - stepZ) || 1;
-      const arm = plan.rack ? 0.87 : corner ? 1.06 : 0.68;
+      const arm = plan.rack ? 0.87 : corner ? 1.06 : sink ? 0.71 : 0.68;
       // Keep the centre of the ware over the hand through the step.
       goal = Math.atan2(dx - stepX, dz - stepZ) - Math.asin(clamp(0.202 / span, 0, 0.75));
       handoff = new Vector3(0.202, plan.dish.y - 0.026,
@@ -329,6 +339,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff, brace, corner, meal: plan.meal, flip: plan.flip, rack: plan.rack },
+    service: { clock, progress, gaze, action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }

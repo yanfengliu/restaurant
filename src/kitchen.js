@@ -6,6 +6,8 @@ const halfPi = Math.PI / 2;
 // Service coordinates are local to the worktop. The bright inset at the
 // front right is deliberately separated from the iron and the chopping area.
 export const pass = { x: 0.18, y: 0.95, z: 0.2 };
+export const basin = { x: -0.097, y: 0.932, z: 0.053 };
+export const aerator = { x: basin.x, y: 1.199, z: 0.027 };
 export const hotRing = { x: -0.213, y: 0.932, z: 0.218 };
 
 export function panPlacement(station, cook) {
@@ -474,10 +476,10 @@ export function kitchen({ material, painted, palette: p, box, softBox, cyl, craf
     cabinet(g, enamel);
     // A recessed left bowl and separate drainboard. The inner wall and
     // bevel are visible from the aisle and from the overhead build view.
-    const x = -0.097, z = 0.053;
+    const { x, z } = basin;
     slab(g, 0.982, 0.044, 0.844, 0.034, 0.006, pressed, 0, 0.858, 0);
-    const basin = material('#658182', { roughness: 0.29, metalness: 0.63 });
-    slab(g, 0.602, 0.023, 0.558, 0.073, 0.008, basin, x, 0.888, z);
+    const brushed = material('#658182', { roughness: 0.29, metalness: 0.63 });
+    slab(g, 0.602, 0.023, 0.558, 0.073, 0.008, brushed, x, 0.888, z);
     slab(g, 0.551, 0.009, 0.512, 0.077, 0.004, p.steelDark, x, 0.897, z);
     for (const [w, d, px, pz] of [[0.098, 0.861, -0.434, 0], [0.292, 0.861, 0.337, 0],
       [0.61, 0.131, x, 0.366], [0.61, 0.235, x, -0.315]]) {
@@ -491,13 +493,22 @@ export function kitchen({ material, painted, palette: p, box, softBox, cyl, craf
     cyl(g, 0.059, 0.003, chrome, x, 0.903, z, 20);
     cyl(g, 0.044, 0.004, iron, x, 0.905, z, 20);
     for (const dx of [-0.026, -0.009, 0.009, 0.026]) box(g, 0.006, 0.003, 0.08, chrome, x + dx, 0.908, z);
+    // A rubber drain mat keeps crockery off the steel bottom. Raised ribs
+    // support the foot ring and leave the centre open over the strainer.
+    for (const side of sides) {
+      box(g, 0.411, 0.013, 0.012, seal, x, 0.908, z + side * 0.161);
+      for (let i = 0; i < 4; i++) {
+        box(g, 0.012, basin.y - 0.914, 0.369, seal,
+          x + side * (0.054 + 0.046 * i), (basin.y + 0.914) / 2, z);
+      }
+    }
     softBox(g, 0.944, 0.175, 0.046, 0.009, pressed, 0, 1.009, -0.409);
     cyl(g, 0.041, 0.023, p.brass, x, 0.962, -0.288, 16);
     cyl(g, 0.032, 0.113, chrome, x, 1.025, -0.288, 16);
     cane(g, [[x, 1.071, -0.288], [x, 1.29, -0.288], [x, 1.396, -0.21],
       [x, 1.385, -0.054], [x, 1.313, 0.027], [x, 1.255, 0.027]], 0.016, chrome, 23, 10);
     cyl(g, 0.024, 0.066, p.brass, x, 1.238, 0.027, 16);
-    cyl(g, 0.022, 0.008, seal, x, 1.203, 0.027, 12);
+    cyl(g, 0.022, 0.008, seal, x, aerator.y + 0.004, aerator.z, 12);
     for (const side of sides) {
       const pivot = x + side * 0.141;
       cyl(g, 0.031, 0.047, chrome, pivot, 0.975, -0.294, 14);

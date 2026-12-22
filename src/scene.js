@@ -7,7 +7,8 @@ import { architecture, cutWall, elevations, fixtures, sunlightShell } from './ar
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
-import { cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
+import { createRinse } from './rinse.js';
+import { basin, cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
@@ -430,6 +431,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
   const contacts = ambientContacts(scene);
+  const rinse = createRinse(scene);
   const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts });
   let actors = [];
   function makePerson(data, staff) {
@@ -513,7 +515,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       } else if (actor.task === 'machine-return' || actor.task === 'dish-return') {
         const stored = cleanPlaces.get(ware.id);
         if (stored?.y >= 0.9) slot = stored;
-      } else if (actor.task === 'dish-to-sink') slot = { x: -0.097, y: 0.924, z: 0.053 };
+      } else if (actor.task === 'dish-to-sink') slot = basin;
       if (!slot) continue;
       const location = new THREE.Vector3().copy(slot).applyQuaternion(quaternion).add(position);
       location.y -= groundAt(position.x, position.z);
@@ -524,6 +526,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   let syncChairs;
   function syncService(reset) {
     hearth.update(game, objects, reset);
+    rinse.sync(game.staff, objects, game.supplies?.ware);
     stageReturns();
     const occupied = new Map();
     for (const group of actors) {
@@ -557,6 +560,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     const time = game.elapsed + fraction;
     hearth.draw(time);
     drawWashers(fraction);
+    rinse.draw(fraction);
     // Compute paths first so every pair uses positions from the same frame.
     for (let i = 0; i < actors.length; i++) {
       const u = actors[i].userData, stride = sampleStride(u.track, fraction, u.stride);
@@ -647,7 +651,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     for(const unit of supplies.ware||[]){
       wareIds.add(unit.id);let parent=null,recipeId=null,position=new THREE.Vector3(),scale=1,tilt=0,portion=3;
       const underSpray = unit.state === 'rackWashing' && findObject(unit.dishwasherId)?.washProgress < WASH_SECONDS / 2;
-      const dirty = underSpray || ['dirty','carriedDirty','washing','rackDirty'].includes(unit.state);
+      const scrubbing = unit.state === 'washing' &&
+        people.get(unit.staffId)?.userData.data.timer < WASH_SECONDS - 1;
+      const dirty = underSpray || scrubbing || ['dirty','carriedDirty','rackDirty'].includes(unit.state);
       if(unit.state==='clean'){
         parent = objects.get(unit.storageId);
         const slot = cleanPlaces.get(unit.id);
@@ -672,7 +678,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
-        if (unit.state === 'washing') position.set(-0.097, 0.924, 0.053);
+        if (unit.state === 'washing') { position.copy(basin); scale = 0.9; }
         else position.set(pass.x, type === 'table' ? 0.845 : type === 'fryer' ? 1.22 : pass.y, pass.z);
         position.y+=index*0.028;
         // A finished plate stays at its original cover until a busser
@@ -703,7 +709,6 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
           sandwiches.set(unit.id, sandwich);
         }
       }
-      if(unit.state==='washing')for(let i=0;i<3;i++)sphere(group,0.035,palette.white,(i-1)*0.06,0.08,0.02);
       group.userData={signature, supply:true};parent.add(group);wareProps.set(unit.id,group);suppliesDirty=true;
     }
     for(const id of wareProps.keys())if(!wareIds.has(id))removeProp(wareProps,id);
@@ -1138,7 +1143,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();contacts.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();rinse.dispose();contacts.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

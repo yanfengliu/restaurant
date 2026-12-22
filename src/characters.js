@@ -137,7 +137,13 @@ function armContact(group, side, palm, normal, direction) {
   const u = group.userData, upper = u.bones[`upperArm${side}`], lower = u.bones[`forearm${side}`], hand = u.bones[`hand${side}`];
   const orientation = palmOrientation(side, direction, normal);
   const wrist = palm.clone().sub(u.palms[side].clone().applyQuaternion(orientation));
-  solveLimb(upper, lower, hand, wrist, up.clone().negate());
+  const bend = up.clone().negate();
+  if (u.motion.elbows) {
+    // Spread the elbow out from the ribs while reaching over the sink curb.
+    const outward = new THREE.Vector3(side === 'L' ? -1 : 1, 0.34, -0.48).applyQuaternion(group.quaternion);
+    bend.lerp(outward, u.motion.elbows);
+  }
+  solveLimb(upper, lower, hand, wrist, bend);
   // Share pronation along the arm rather than collapsing the wrist in one twist.
   twist(upper, signedPalmTurn(lower, normal) * 0.35); aim(lower, wrist);
   twist(lower, signedPalmTurn(lower, normal) * 0.65); setWorldOrientation(hand, orientation);
@@ -308,7 +314,7 @@ function serviceArms(group, heading, forward, distance, service) {
       reach(group, 'L', weight, new THREE.Vector3(-0.093, 1.135, 0.332), up, forward);
       reach(group, 'R', weight, new THREE.Vector3(0.02 + Math.sin(26 * clock) * 0.024, 1.21, 0.355 + wave * 0.018), left, forward);
     }
-    if (active === 'wash' || active === 'clean') {
+    if (active === 'clean') {
       reach(group, 'L', weight, new THREE.Vector3(-0.16, 1.005, 0.52 - 0.025 * wave), down, forward);
       reach(group, 'R', weight, new THREE.Vector3(0.12 + wave * 0.16, 1.002, 0.56 + 0.06 * Math.cos(clock * 5.2 + u.seed)), down, forward);
     }
@@ -322,23 +328,51 @@ function serviceArms(group, heading, forward, distance, service) {
     m.rack = service.rack;
     m.brace = service.brace;
     m.corner = service.corner;
+    m.sink = service.sink;
   }
   const touch = m.touch || 0;
   // At a diagonal, raise the supporting forearm while it is still in
   // the aisle. Once over the table, follow the palm target at full weight.
   const strength = Math.max(m.carry, smooth(touch, 0, m.corner ? 0.285 : 0.66));
+  m.elbows = service?.basin ? 1 : m.sink ? smooth(touch, 0.07, 0.66) : 0;
   m.rim = smooth(touch, 0.29, 0.91);
   m.tilt = m.rack ? smooth(touch, 0.05, 0.85) : 0;
   m.holdRise = m.rim * (rimRise + (m.corner ? 0.012 : 0) + m.tilt * 0.075);
   m.holdReach = m.rim * (rimDistance - m.tilt * 0.042);
-  if (strength > 0.001) {
+  if (service?.basin) {
+    const p = service.basin, kind = service.vessel;
+    const center = group.worldToLocal(new THREE.Vector3(p.x, group.position.y + p.y, p.z));
+    const height = { stemglass: 0.246, glass: 0.169, cup: 0.119, pan: 0.055, bowl: 0.086 }[kind] || 0.025;
+    const narrow = height > 0.1;
+    // Rotate above the rim. Interpolating two solved poses instead makes
+    // the scrubber dive through the bowl on the way to the grip.
+    const scrub = 1 - touch, arc = Math.sin(Math.PI * scrub);
+    const stroke = progress * 7.43 + u.seed;
+    const wave = Math.cos(stroke);
+    const brace = center.clone().add(new THREE.Vector3(narrow ? -0.067 : -0.13,
+      Math.min(height, 0.1) + 0.031, -0.051));
+    const rub = center.clone().add(new THREE.Vector3(
+      narrow ? 0.074 : 0.016 + wave * 0.064,
+      narrow ? Math.min(height, 0.165) * (0.54 + 0.17 * wave) + 0.049 : 0.082 + (height - 0.025) * 0.46 + 0.004 * wave,
+      -0.067 + Math.sin(stroke) * (narrow ? 0.036 : 0.048)));
+    const roll = Math.PI * scrub;
+    const normal = up.clone().multiplyScalar(Math.cos(roll)).addScaledVector(left, Math.sin(roll));
+    const palm = handoff.clone().add(new THREE.Vector3(0, rimRise, -rimDistance)).lerp(rub, scrub);
+    palm.y += 0.105 * arc;
+    palm.z -= 0.069 * arc;
+    reach(group, 'R', 1, palm, normal, forward);
+    const helper = new THREE.Vector3(-0.049, 1.053, 0.47).lerp(brace, scrub);
+    helper.y += 0.081 * arc;
+    helper.z -= 0.064 * arc;
+    reach(group, 'L', 1, helper, up.clone().multiplyScalar(Math.cos(roll)).addScaledVector(right, Math.sin(roll)), forward);
+  } else if (strength > 0.001) {
     const palm = new THREE.Vector3(0.34, 1.06, 0.35);
     if (service) {
       palm.set(0.091, 1.048 + Math.sin(clock * 3.2) * 0.006, 0.482);
       // The near hand comes under the rim once the dish clears the pass.
       // Release that edge before lowering it onto the table.
       const clear = m.corner ? smooth(m.release || 0, 0.254, 0.453) : 1 - smooth(touch, 0.02, 0.58);
-      const cradle = u.carried.children.length ? m.carry * clear : 0;
+      const cradle = u.carried.children.length ? m.carry * (m.sink ? 1 : clear) : 0;
       const rim = palm.clone().add(new THREE.Vector3(-0.14, 0.006, -0.012));
       reach(group, 'L', cradle, rim, up.clone().addScaledVector(right, 0.19).normalize(), forward);
     }
@@ -478,6 +512,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const active = action && motion.gesture === action;
   motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
   if (carrying && motion.touch > 0.6) motion.carry = 1;
+  if (service?.basin) {
+    motion.carry = 0;
+    motion.actionWeight = 1 - service.touch;
+  }
   if (service?.handoff) {
     motion.lastTouch = service.touch;
     motion.release = 0;
@@ -501,7 +539,8 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
 
   const phase = motion.cycle * Math.PI * 2, stride = motion.walk * (1 - motion.seated);
   const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
-  const working = ['cook', 'prep', 'clean', 'wash'].includes(motion.gesture) ? motion.actionWeight : 0;
+  const washing = service?.basin ? motion.actionWeight : 0;
+  const working = ['cook', 'prep', 'clean'].includes(motion.gesture) ? motion.actionWeight : 0.31 * washing;
   const finishing = (service?.plating?.lean || 0) * working;
   const dining = service?.meal;
   const bitePhase = dining ? (service.progress % dining.interval) / dining.interval : 0;
@@ -509,7 +548,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const reachMeal = motion.gesture === 'sandwich'
     ? smooth(bitePhase, 0.06, 0.19) - smooth(bitePhase, 0.815, 0.958) : 0;
   const act = service ? 1 : 0;
-  const reachForward = Math.max(motion.touch || 0, service?.touch || 0);
+  const reachForward = service?.basin ? 1 - 0.29 * washing : Math.max(motion.touch || 0, service?.touch || 0);
   // A high-sided washer requires a shorter step and an upright chest. A
   // full tabletop bow would put the head inside the raised steel hood.
   const rackReach = (service?.handoff ? service.rack : motion.rack) ? reachForward : 0;
