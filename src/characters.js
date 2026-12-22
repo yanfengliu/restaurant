@@ -320,12 +320,16 @@ function serviceArms(group, heading, forward, distance, service) {
     m.contact = contact.clone();
     m.touch = service.touch;
     m.rack = service.rack;
+    m.brace = service.brace;
+    m.corner = service.corner;
   }
   const touch = m.touch || 0;
-  const strength = Math.max(m.carry, smooth(touch, 0, 0.66));
+  // At a diagonal, raise the supporting forearm while it is still in
+  // the aisle. Once over the table, follow the palm target at full weight.
+  const strength = Math.max(m.carry, smooth(touch, 0, m.corner ? 0.285 : 0.66));
   m.rim = smooth(touch, 0.29, 0.91);
   m.tilt = m.rack ? smooth(touch, 0.05, 0.85) : 0;
-  m.holdRise = m.rim * (rimRise + m.tilt * 0.075);
+  m.holdRise = m.rim * (rimRise + (m.corner ? 0.012 : 0) + m.tilt * 0.075);
   m.holdReach = m.rim * (rimDistance - m.tilt * 0.042);
   if (strength > 0.001) {
     const palm = new THREE.Vector3(0.34, 1.06, 0.35);
@@ -333,7 +337,8 @@ function serviceArms(group, heading, forward, distance, service) {
       palm.set(0.091, 1.048 + Math.sin(clock * 3.2) * 0.006, 0.482);
       // The near hand comes under the rim once the dish clears the pass.
       // Release that edge before lowering it onto the table.
-      const cradle = u.carried.children.length ? m.carry * (1 - smooth(m.touch || 0, 0.02, 0.58)) : 0;
+      const clear = m.corner ? smooth(m.release || 0, 0.254, 0.453) : 1 - smooth(touch, 0.02, 0.58);
+      const cradle = u.carried.children.length ? m.carry * clear : 0;
       const rim = palm.clone().add(new THREE.Vector3(-0.14, 0.006, -0.012));
       reach(group, 'L', cradle, rim, up.clone().addScaledVector(right, 0.19).normalize(), forward);
     }
@@ -343,11 +348,25 @@ function serviceArms(group, heading, forward, distance, service) {
       // instead of trapping the palm between the crockery and the table.
       palm.y += Math.sin(Math.PI * m.touch) * (m.rack ? 0.133 : 0.072) + m.holdRise;
       palm.z -= m.holdReach;
+      if (m.corner) {
+        const arc = Math.sin(Math.PI * m.touch);
+        palm.z -= 0.187 * arc;
+        palm.y += 0.072 * arc;
+      }
     }
     // Roll about the forearm at a continuous rate as the plate turns up.
     const roll = 2.735 * m.tilt;
     const normal = m.tilt ? up.clone().multiplyScalar(Math.cos(roll)).addScaledVector(left, Math.sin(roll)) : up;
     reach(group, 'R', strength, palm, normal, forward);
+    if (m.brace) {
+      const { x, z, weight } = m.brace;
+      const support = group.worldToLocal(new THREE.Vector3(x, group.position.y + 0.885, z));
+      const contact = weight * smooth(touch, 0.28, 0.763);
+      const raise = 1 - smooth(touch, 0.70, 0.941);
+      support.y += 0.109 * raise;
+      support.z -= 0.197 * raise;
+      reach(group, 'L', contact, support, down, forward);
+    }
   }
 }
 
@@ -464,7 +483,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     motion.release = 0;
   } else {
     motion.release = (motion.release || 0) + dt;
-    const withdraw = carrying ? 0.283 : motion.rack ? 0.51 : 0.345;
+    const withdraw = carrying ? (motion.brace ? 0.42 : 0.283) : motion.rack ? 0.51 : 0.345;
     motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, withdraw));
   }
   if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
@@ -494,15 +513,20 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // A high-sided washer requires a shorter step and an upright chest. A
   // full tabletop bow would put the head inside the raised steel hood.
   const rackReach = (service?.handoff ? service.rack : motion.rack) ? reachForward : 0;
+  // An occupied side can put a dirty cover diagonally across the table.
+  // Transfer the load to the forward foot and flex the hips, keeping both
+  // upper arm and forearm at their authored lengths.
+  const depth = (service?.handoff || motion.contact)?.z || 0;
+  const lean = smooth(depth, 0.729, 1.06) * Math.max(0, reachForward - rackReach);
   const balancing = act * motion.carry * (1 - reachForward);
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
-  bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward - 0.056 * rackReach + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
-  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward - 0.089 * rackReach + 0.035 * balancing;
+  bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward - 0.018 * lean - 0.056 * rackReach + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
+  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.038 * lean - 0.089 * rackReach + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);

@@ -268,7 +268,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const seated = plan.seated && resting;
   const progress = data.timer + fraction;
   const action = resting ? plan.action : '';
-  let yaw = direction, touch = 0, stepX = 0, stepZ = 0, handoff = null, gaze = 0;
+  let yaw = direction, touch = 0, stepX = 0, stepZ = 0, handoff = null, gaze = 0, brace = null, corner = false;
   if (plan.look) {
     let goal = Math.atan2(plan.look.x - data.x, plan.look.z - data.z);
     if (plan.dish && data.timer > 0) {
@@ -276,14 +276,28 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
       const distance = Math.hypot(dx, dz) || 1;
       const t = clamp((progress - 0.25) / 0.5, 0, 1);
       touch = smooth(t, 0.17, 0.98);
-      const advance = clamp(distance - (plan.rack ? 0.765 : 0.621), 0, plan.rack ? 0.22 : 0.61) * smooth(t, 0.015, 0.88);
-      stepX = advance * dx / distance;
-      stepZ = advance * dz / distance;
-      // The hand is to the actor's right. Keep the center of the tray just
-      // above it while the server takes the final short step.
-      goal = Math.atan2(dx, dz) - Math.asin(clamp(0.202 / (distance - advance), 0, 0.75));
+      const collecting = data.task === 'machine-collect' || data.task === 'dish-collect';
+      corner = collecting && plan.look.type === 'table' &&
+        Math.abs(data.x - plan.look.x) === 1 && Math.abs(data.z - plan.look.z) === 1;
+      const forward = smooth(t, 0.015, 0.88);
+      const advance = clamp(distance - (plan.rack ? 0.765 : 0.621), 0, plan.rack ? 0.22 : corner ? 0.486 : 0.61);
+      stepX = advance * forward * dx / distance;
+      stepZ = advance * forward * dz / distance;
+      if (corner && distance > 1.34) {
+        // Step along the long edge. The free hand steadies the upper body
+        // just inside that corner, leaving room for both hips and feet.
+        const longX = Math.abs(dx) > Math.abs(dz);
+        stepX = Math.sign(dx) * forward * (longX ? 0.548 : 0.208);
+        stepZ = Math.sign(dz) * forward * (longX ? 0.208 : 0.548);
+        brace = { x: plan.look.x + 0.5 - Math.sign(dx) * 0.414,
+          z: plan.look.z + 0.5 - Math.sign(dz) * 0.414, weight: smooth(t, 0.16, 0.78) };
+      }
+      const span = Math.hypot(dx - stepX, dz - stepZ) || 1;
+      const arm = plan.rack ? 0.87 : corner ? 1.06 : 0.68;
+      // Keep the centre of the ware over the hand through the step.
+      goal = Math.atan2(dx - stepX, dz - stepZ) - Math.asin(clamp(0.202 / span, 0, 0.75));
       handoff = new Vector3(0.202, plan.dish.y - 0.026,
-        Math.min(plan.rack ? 0.87 : 0.68, Math.sqrt(Math.max(0, (distance - advance) ** 2 - 0.202 ** 2))));
+        Math.min(arm, Math.sqrt(Math.max(0, span ** 2 - 0.202 ** 2))));
     }
     const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
     yaw += angleGap(goal, yaw) * (1 - smooth(pace, 0.005, lookAhead));
@@ -315,6 +329,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal, flip: plan.flip, rack: plan.rack },
+    service: { clock, progress, gaze, action, touch, handoff, brace, corner, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }

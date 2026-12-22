@@ -263,3 +263,65 @@ test('the second diner steps in front of the cushion before taking weight and sl
     assert.ok(Math.abs(lowest - 0.473) < 0.015, 'rear thigh rests on cushion');
   } finally { u.disposeCharacter(); }
 });
+
+
+test('at a full table the porter clears the near and far covers without crossing the tabletop', t => {
+  const game = createGame();
+  const act = a => assert.equal(dispatch(game, a).ok, true);
+  for (const x of [12, 13]) {
+    const counter = game.objects.find(o => o.x === x && o.z === 8);
+    act({ type: 'MOVE', id: counter.id, x: 16, z: x - 2, rotation: 270 });
+  }
+  for (const x of [9, 13]) for (const z of [9, 11, 12, 14]) {
+    act({ type: 'PLACE', itemType: 'chair', x, z, rotation: [9, 12].includes(z) ? 0 : 180 });
+  }
+  const object = id => game.objects.find(o => o.id === id);
+  const dt = 1 / 120;
+  for (const [dining, transfer, id] of [[41.5, 46.25, 'ware-83'], [103.5, 114.25, 'ware-93']]) {
+    tick(game, dining - game.elapsed);
+    const diner = game.guests.find(g => g.wareId === id);
+    const table = object(diner.tableId);
+    const resting = placeSetting(object(diner.seatId), table).add(new Vector3(table.x + 0.5, 0, table.z + 0.5));
+    tick(game, transfer - 1.5 - game.elapsed);
+    const porter = game.staff.find(staff => staff.name === 'Jordan');
+    const group = createCharacter(porter), u = group.userData;
+    t.after(() => u.disposeCharacter());
+    const held = new Group(), v = new Vector3();
+    u.stride = {};
+    const position = u.mesh.geometry.attributes.position;
+    let step, checked = false;
+    for (let i = 0; i <= 240; i++) {
+      if (i) tick(game, dt);
+      const clock = game.elapsed + game.accumulator;
+      if (game.elapsed !== step) {
+        step = game.elapsed;
+        u.track = sampleRoute(u.track, porter, step);
+        u.plan = servicePlan(game, porter, object, ware => ware === id ? resting.clone() : null);
+        if (porter.task === 'machine-load') u.carried.add(held);
+      }
+      sampleStride(u.track, game.accumulator, u.stride);
+      const plan = choreograph(u, group.rotation.y, clock, game.accumulator, dt, i === 0);
+      const move = updateCharacterPlacement(group, { ...plan, y: 0, dt, reset: i === 0, interpolated: true });
+      updateCharacter(group, { ...move, moving: move.moving && plan.moving, service: plan.service, dt, support: () => 0 });
+      if (Math.abs(clock - transfer) < 1e-6) {
+        assert.equal(porter.task, 'machine-load');
+        assert.equal(porter.wareId, id);
+        const delta = u.carried.getWorldPosition(v).distanceTo(resting);
+        assert.ok(delta < 0.01, 'centimetre limit at ' + clock + ', got ' + delta);
+        checked = true;
+      }
+      if (Math.abs(clock - transfer) > 0.41) continue;
+      // The 948 mm top is rounded at its perimeter. Inspect inside the
+      // fillet, allowing two millimetres of contact with the finish.
+      for (let j = 0; j < position.count; j++) {
+        u.mesh.applyBoneTransform(j, v.fromBufferAttribute(position, j)).applyMatrix4(u.mesh.matrixWorld);
+        if (v.y < 0.79 || v.y > 0.84) continue;
+        const x = Math.abs(v.x - table.x - 0.5), z = Math.abs(v.z - table.z - 0.5);
+        if (Math.hypot(Math.max(0, x - 0.395), Math.max(0, z - 0.395)) < 0.071) {
+          assert.fail('clipped top at ' + clock + ' by ' + v.toArray());
+        }
+      }
+    }
+    assert.equal(checked, true);
+  }
+});
