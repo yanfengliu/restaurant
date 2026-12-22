@@ -442,6 +442,30 @@ kbd { display: inline-block; padding: .1em .38em; background: var(--light); colo
 }
 .construction-hint strong { display: block; font: bold 1.18em var(--serif); margin-bottom: .34em; }
 .construction-hint span { color: var(--muted); }
+.service-hint {
+  display: flex;
+  align-items: center;
+  gap: 1.2em;
+  width: min(27em, 84vw);
+  border-left: .36em solid var(--clay);
+  padding-block: .82em;
+}
+.service-hint strong { color: var(--clay); margin-bottom: .18em; }
+.service-hint button {
+  display: inline-flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .25em;
+  padding: .52em .85em;
+  border-radius: .8em;
+  color: var(--paper);
+  background: var(--jade);
+  font-size: .92em;
+  font-weight: 600;
+  pointer-events: auto;
+}
+.service-hint button:hover { background: #1c7160; }
 .tool-banner, #toast {
   z-index: 9;
   left: 50%;

@@ -378,7 +378,8 @@ function renderInventory(supplies) {
 
 function renderTableware() {
   const supplies = getSupplies(game);
-  return `<div class="tableware-grid">${supplies.tableware.map((row) => `<article class="tableware-card"><h3>${escapeHtml(row.name)}</h3>${itemArt('ware-' + row.id)}<strong>${money(row.unitPrice)}</strong><div class="quantity-controls"><button data-action="tableware-order" data-id="${row.id}" data-delta="-1" aria-label="Cancel pending ${escapeHtml(row.name)}" ${!row.canCancel ? 'disabled' : ''}>−</button><button data-action="tableware-order" data-id="${row.id}" data-delta="1" aria-label="Order ${escapeHtml(row.name)}" ${!row.canAdd ? 'disabled' : ''} title="Prepay ${money(row.unitPrice)}; requires an available cabinet slot">+</button></div><small>${row.clean} clean · ${row.queued} pending</small></article>`).join('')}</div><div class="tableware-queue" aria-label="Pending tableware">${supplies.tableware.filter((row) => row.queued > 0).map((row) => `<span>${itemArt('ware-' + row.id)}<strong>${row.queued}</strong></span>`).join('') || '<span>No pending tableware</span>'}</div>${deliveryStatus(supplies.deliveries.tableware, undefined, 'Tableware delivery')}${dishwasherShortage(supplies)}<p class="supply-note">Plus prepays ${money(15)} per item. Minus refunds pending items only. Delivered tableware is reusable.</p>`;
+  const free = supplies.tableware[0].free;
+  return `<div class="tableware-grid">${supplies.tableware.map((row) => `<article class="tableware-card"><h3>${escapeHtml(row.name)}</h3>${itemArt('ware-' + row.id)}<strong>${money(row.unitPrice)}</strong><div class="quantity-controls"><button data-action="tableware-order" data-id="${row.id}" data-delta="-1" aria-label="Cancel pending ${escapeHtml(row.name)}" ${!row.canCancel ? 'disabled' : ''}>−</button><button data-action="tableware-order" data-id="${row.id}" data-delta="1" aria-label="Order ${escapeHtml(row.name)}" ${!row.canAdd ? 'disabled' : ''} title="Prepay ${money(row.unitPrice)}; requires an available cabinet slot">+</button></div><small>${row.clean} clean · ${row.queued} pending</small></article>`).join('')}</div><div class="tableware-queue" aria-label="Pending tableware">${supplies.tableware.filter((row) => row.queued > 0).map((row) => `<span>${itemArt('ware-' + row.id)}<strong>${row.queued}</strong></span>`).join('') || '<span>No pending tableware</span>'}</div>${deliveryStatus(supplies.deliveries.tableware, undefined, 'Tableware delivery')}${dishwasherShortage(supplies)}<p class="supply-note">${free} cabinet ${free === 1 ? 'slot' : 'slots'} free after reservations. Plus prepays ${money(15)} per item. Minus refunds pending items only. Delivered tableware is reusable.</p>`;
 }
 
 function tickets() {
@@ -412,7 +413,7 @@ function renderMenu() {
     const row = statuses.find((entry) => entry.recipeId === dish.id);
     const price = game.menu.find((entry) => entry.recipeId === dish.id).price;
     return `<button class="dish-card ${ui.recipeId === dish.id ? 'selected' : ''} ${row.enabled ? 'enabled' : ''} ${!row.unlocked ? 'locked' : ''}" data-action="select-recipe" data-id="${dish.id}" aria-label="Select ${escapeHtml(dish.name)}" title="${escapeHtml(dish.name)} · ${row.enabled ? 'On menu' : row.status}">${itemArt('dish-' + dish.id)}<strong>${money(price)}</strong><small>${escapeHtml(dish.name)}</small>${row.enabled ? '<span class="on-menu-mark">✓</span>' : !row.unlocked ? `<span class="unlock-mark">Serve ${dish.unlock}</span>` : ''}</button>`;
-  }).join('')}${tickets()}</div><article class="dish-detail"><h2>${escapeHtml(recipe.name)}</h2>${itemArt('dish-' + recipe.id)}<button class="menu-toggle ${status.enabled ? 'remove' : ''}" data-action="recipe" data-recipe="${recipe.id}" aria-label="${status.enabled ? 'Remove' : 'Add'} ${escapeHtml(recipe.name)} ${status.enabled ? 'from' : 'to'} menu" ${!status.enabled && !status.canEnable ? 'disabled' : ''}>${status.enabled ? 'Remove from menu' : 'Add to menu'}</button><div class="dish-price"><button data-action="recipe-price" data-id="${recipe.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(recipe.name)} price">−</button><label><span class="sr-only">${escapeHtml(recipe.name)} price</span><input type="number" aria-label="${escapeHtml(recipe.name)} price" data-price="${recipe.id}" min="1" max="150" step="1" value="${menuEntry.price}" /></label><button data-action="recipe-price" data-id="${recipe.id}" data-delta="1" aria-label="Increase ${escapeHtml(recipe.name)} price">+</button></div>${[['equipment', 'Equipment'], ['ingredient', 'Ingredients'], ['tableware', 'Tableware']].map(([kind, title]) => `<section class="requirement-section"><h3>${title}</h3><div class="requirement-cards">${status.requirements.filter((requirement) => requirement.kind === kind).map((requirement) => `<div class="requirement-card ${requirement.met ? '' : 'missing'}" title="${escapeHtml(requirement.reason || requirement.label)}" aria-label="${escapeHtml(requirement.label)}: ${requirement.available} available, ${requirement.required} required">${itemArt(kind === 'ingredient' ? 'ingredient-' + requirement.id : kind === 'tableware' ? 'ware-' + requirement.id : requirement.id)}<small>${requirement.available}/${requirement.required}</small></div>`).join('')}</div></section>`).join('')}<p class="recipe-status ${status.canPrepare ? 'ready' : 'shortage'}">${!status.unlocked ? `Serve ${recipe.unlock} guests to unlock this recipe.` : status.canPrepare ? 'Ready to prepare.' : escapeHtml(status.missing.map((requirement) => requirement.reason || requirement.label).join(' · '))}${status.enabled && !status.canPrepare ? '<br>Still on the menu. Orders wait until supplies are ready.' : ''}</p></article></div>`;
+  }).join('')}${tickets()}</div><article class="dish-detail"><h2>${escapeHtml(recipe.name)}</h2>${itemArt('dish-' + recipe.id)}<button class="menu-toggle ${status.enabled ? 'remove' : ''}" data-action="recipe" data-recipe="${recipe.id}" aria-label="${status.enabled ? 'Remove' : 'Add'} ${escapeHtml(recipe.name)} ${status.enabled ? 'from' : 'to'} menu" ${!status.enabled && !status.canEnable ? 'disabled' : ''}>${status.enabled ? 'Remove from menu' : 'Add to menu'}</button><div class="dish-price"><button data-action="recipe-price" data-id="${recipe.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(recipe.name)} price">−</button><label><span class="sr-only">${escapeHtml(recipe.name)} price</span><input type="number" aria-label="${escapeHtml(recipe.name)} price" data-price="${recipe.id}" min="1" max="150" step="1" value="${menuEntry.price}" /></label><button data-action="recipe-price" data-id="${recipe.id}" data-delta="1" aria-label="Increase ${escapeHtml(recipe.name)} price">+</button></div>${[['equipment', 'Equipment'], ['ingredient', 'Ingredients'], ['tableware', 'Tableware']].map(([kind, title]) => `<section class="requirement-section"><h3>${title}</h3><div class="requirement-cards">${status.requirements.filter((requirement) => requirement.kind === kind).map((requirement) => `<div class="requirement-card ${requirement.met ? '' : 'missing'}" title="${escapeHtml(requirement.reason || requirement.label)}" aria-label="${escapeHtml(requirement.label)}: ${requirement.available} available, ${requirement.required} required">${itemArt(kind === 'ingredient' ? 'ingredient-' + requirement.id : kind === 'tableware' ? 'ware-' + requirement.id : requirement.id)}<small>${requirement.available}/${requirement.required}</small></div>`).join('')}</div></section>`).join('')}<p class="recipe-status ${status.canPrepare ? 'ready' : 'shortage'}">${!status.unlocked ? `Serve ${recipe.unlock} guests to unlock this recipe.` : status.canPrepare ? 'Ready to prepare.' : escapeHtml(status.missing.map((requirement) => requirement.reason || requirement.label).join(' · '))}${status.enabled && !status.canOrder ? '<br>Guests can order again once the equipment is accessible.' : status.canOrder && !status.canPrepare ? '<br>Still on the menu. Orders wait until supplies are ready.' : ''}</p></article></div>`;
 }
 
 function renderStaff() {
@@ -545,12 +546,23 @@ function renderConstructionHint() {
   const stats = getStats(game);
   const needsRoom = !stats.hasUsableSeating && stats.hasRoom === false;
   const needsEntrance = !stats.hasUsableSeating && stats.hasRoom === true && stats.hasEntrance === false;
+  const notice = stats.hasUsableSeating && !ui.panel && !ui.ingredientsOpen && stats.serviceNotice;
+  hint.classList.toggle('service-hint', Boolean(notice));
+  if (notice) {
+    const title = notice.type === 'equipment' ? stats.availableRecipes.length ? 'Limited menu' : 'No dishes available' : 'Check tableware';
+    const action = notice.target ? 'locate-station' : 'panel';
+    const label = notice.target ? 'Locate' : 'Tableware';
+    const html = `<div><strong>${title}</strong><span>${escapeHtml(notice.message)}</span></div><button data-action="${action}" ${notice.target ? `data-id="${escapeHtml(notice.target)}"` : 'data-panel="tableware"'}>${icon(notice.target ? 'focus' : 'tableware')}${label}</button>`;
+    paintWindow(hint, html);
+    hint.hidden = false;
+    return;
+  }
   hint.hidden = !needsRoom && !needsEntrance;
-  hint.innerHTML = needsRoom
+  paintWindow(hint, needsRoom
     ? '<strong>Furnish your space</strong><span>Place a table and an adjacent chair on clear owned ground outdoors, or choose walls in Construction and drag four sides for an enclosed room with automatic peach flooring.</span>'
     : needsEntrance
       ? '<strong>Add an entrance</strong><span>Choose a doorway and place it on a boundary wall.' + (!game.doorGrantUsed ? ' Your first doorway is free.' : '') + '</span>'
-      : '';
+      : '');
 }
 
 function renderInspector(supplies) {
@@ -671,6 +683,17 @@ app.addEventListener('click', (event) => {
   if (!button) return;
   const { action } = button.dataset;
   if (action === 'panel') setPanel(button.dataset.panel);
+  else if (action === 'locate-station') {
+    const id = button.dataset.id;
+    if (game.objects.some((object) => object.id === id)) {
+      ui.inventoryOpen = false;
+      setTool(null);
+      ui.selected = id;
+      scene?.locateStation(id);
+    }
+    ui.dirty = true;
+    render();
+  }
   else if (action === 'toggle-ingredients') {
     ui.ingredientsOpen = !ui.ingredientsOpen;
     if (ui.ingredientsOpen) { ui.panel = null; setTool(null); }

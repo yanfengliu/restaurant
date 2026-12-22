@@ -1115,6 +1115,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     callbacks.onFollowChange?.(following);
   }
+  function locateStation(id) {
+    const object = objects.get(id)?.userData.data;
+    if (!object) return;
+    follow(null);
+    autoFrame = false;
+    target.set(object.x + 0.5, 0.8, object.z + 0.5);
+    zoomLevel = 3.3; elevation = 0.72; wallMode = 'cutaway';
+    hover = null; hoveredId = id;
+    updateCamera(); updateHoverVisual();
+  }
   function framingZoom() {
     // Keep the nearest corner above the controls even on short laptops.
     const safe = clamp((height - 172) / height, 0.47, 0.79);
@@ -1305,7 +1315,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
 
   return {
-    draw, follow, frameRoom, watch,
+    draw, follow, frameRoom, locateStation, watch,
     nextStory() { director.inspect(); needsRender = true; },
     pinStory() { director.pin(); needsRender = true; },
     update(nextGame, layout = true, stepping = false) {
