@@ -9,7 +9,7 @@ export function staticGeometry(scene) {
   function surface(material) {
     // Merge ordinary painted surfaces by finish. Other materials (glass,
     // decals, lights and mapped finishes) retain their exact shader settings.
-    if (!material.isMeshStandardMaterial || material.map || material.transparent ||
+    if (!material.isMeshStandardMaterial || material.map || material.aoMap || material.transparent ||
         material.emissive.getHex() || material.side !== THREE.FrontSide) return material;
     const key = [material.roughness, material.metalness, material.flatShading].join('/');
     if (!surfaces.has(key)) {
@@ -79,6 +79,7 @@ function combine({ paint, sources, vertices, indices }) {
   const position = attribute('position', 3), normal = attribute('normal', 3);
   const color = paint.vertexColors && attribute('color', 3);
   const uv = paint.map && attribute('uv', 2);
+  const uv1 = paint.aoMap && attribute('uv1', 2);
   const elements = vertices >= 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
   const v = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
   let base = 0, offset = 0;
@@ -92,6 +93,7 @@ function combine({ paint, sources, vertices, indices }) {
       v.fromBufferAttribute(a.normal, i).applyNormalMatrix(normalMatrix);
       normal.setXYZ(base + i, v.x, v.y, v.z);
       if (uv) uv.setXY(base + i, a.uv.getX(i), a.uv.getY(i));
+      if (uv1) uv1.setXY(base + i, a.uv1.getX(i), a.uv1.getY(i));
       if (color) {
         if (a.color && mesh.material.vertexColors) v.fromBufferAttribute(a.color, i);
         else v.setScalar(1);

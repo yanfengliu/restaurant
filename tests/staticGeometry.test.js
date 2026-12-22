@@ -38,8 +38,11 @@ test('a batch preserves painted corners, winding, lighting and raycast positions
 
 test('static layers respect cutaways, stock exclusion, texture coordinates and ownership on rebuild', () => {
   const scene = new THREE.Scene(), batches = staticGeometry(scene), base = new THREE.Group();
-  const texture = new THREE.Texture(), material = new THREE.MeshStandardMaterial({ map: texture });
+  const texture = new THREE.Texture(), aoMap = new THREE.Texture();
+  aoMap.channel = 1;
+  const material = new THREE.MeshStandardMaterial({ map: texture, aoMap });
   const floor = new THREE.Mesh(new THREE.BoxGeometry(), material);
+  floor.geometry.setAttribute('uv1', floor.geometry.attributes.uv.clone().setXY(0, 0.33, 0.25));
   const contents = new THREE.Group(), hidden = floor.clone(), cut = new THREE.Group();
   cut.visible = false;
   cut.add(hidden);
@@ -52,6 +55,7 @@ test('static layers respect cutaways, stock exclusion, texture coordinates and o
   const mesh = first.children[0];
   assert.equal(mesh.material.map, texture);
   assert.deepEqual(mesh.geometry.attributes.uv.array, floor.geometry.attributes.uv.array);
+  assert.deepEqual(mesh.geometry.attributes.uv1.array, floor.geometry.attributes.uv1.array);
   mesh.geometry.addEventListener('dispose', () => batchReleases++);
   const replacement = batches.replace('room', []);
   assert.equal(replacement.children.length, 0);

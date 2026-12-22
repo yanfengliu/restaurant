@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -18,12 +20,12 @@ const dishTypes=new Set('burger salad pasta steak risotto chef-special fries'.sp
 /** A self-contained, procedural restaurant world. Coordinates identify one-unit cells. */
 export function createScene(container, callbacks = {}) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#827e68');
-  scene.fog = new THREE.Fog('#827e68', 58, 105);
+  scene.background = new THREE.Color('#cee2d7');
+  scene.fog = new THREE.Fog('#c3d8cd', 52, 82);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
   configureStage(renderer, {
     pixelRatio: window.devicePixelRatio, pixelRatioCap: 2, shadowType: THREE.PCFShadowMap,
-    colorSpace: THREE.SRGBColorSpace, toneMapping: THREE.ACESFilmicToneMapping, exposure: 0.97,
+    colorSpace: THREE.SRGBColorSpace, toneMapping: THREE.ACESFilmicToneMapping, exposure: 1.07,
   });
   renderer.domElement.className = 'restaurant-canvas';
   renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
@@ -59,29 +61,41 @@ export function createScene(container, callbacks = {}) {
     return materials.get(key);
   }
   const palette = {
-    cream: material('#ece6d5'), trim: material('#686259'), wood: material('#a47750'), lightwood: material('#c1956e'), darkwood: material('#654d3a'),
-    red: material('#ac4941'), steel: material('#bdb9ba', { roughness: 0.54, metalness: 0.22 }), steelDark: material('#85858a', { roughness: 0.54, metalness: 0.22 }),
-    black: material('#303534'), white: material('#f6f1e2'), glass: material('#a3cad0', { transparent: true, opacity: 0.6, roughness: 0.2 }),
-    leaf: material('#63774f'), leafLight: material('#85945f'), soil: material('#554636'), brass: material('#be9c58', { roughness: 0.4, metalness: 0.5 }),
-    brick: material('#b15b75'), brickDark: material('#a25b70'), masonryTrim: material('#756674'),
+    cream: material('#f4e2be'), trim: material('#42534a'), wood: material('#aa653a'), lightwood: material('#cf9356'), darkwood: material('#633a29'),
+    red: material('#bd4731'), steel: material('#bcc5bd', { roughness: 0.39, metalness: 0.25 }), steelDark: material('#617470', { roughness: 0.39, metalness: 0.25 }),
+    black: material('#263238'), white: material('#fff7e2'), glass: material('#97d7d1', { transparent: true, opacity: 0.36, roughness: 0.18, depthWrite: false }),
+    leaf: material('#34755a'), leafLight: material('#88b450'), soil: material('#563723'), brass: material('#edb358', { roughness: 0.3, metalness: 0.4 }),
+    enamel: material('#286459'), deep: material('#123e3d'), sage: material('#599982'),
+    brickDark: material('#904332'), masonryTrim: material('#49372f'), rust: material('#c66745'),
+    bulb: material('#fff4d7', { emissive: '#ffc35d', emissiveIntensity: 1.3 }),
   };
-  const brickCanvas=document.createElement('canvas');brickCanvas.width=128;brickCanvas.height=256;
-  const brickContext=brickCanvas.getContext('2d');brickContext.fillStyle='#ac5972';brickContext.fillRect(0,0,128,256);
-  for(let row=0;row<14;row++)for(let col=-1;col<3;col++){
-    brickContext.fillStyle=['#b55e79','#b7607b','#b15c76'][(row*7+col+4)%3];
-    brickContext.fillRect(col*64+(row%2?32:0)+1,row*19+1,62,18);
+
+  function painted(name, size, draw, finish = {}, height = size) {
+    const map = new THREE.CanvasTexture(swatch(size, draw, height));
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    textures.add(map);
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.78, ...finish });
+    materials.set(name, mat);
+    return mat;
   }
-  const brickTexture=new THREE.CanvasTexture(brickCanvas);brickTexture.colorSpace=THREE.SRGBColorSpace;textures.add(brickTexture);
-  palette.brick=new THREE.MeshStandardMaterial({map:brickTexture,roughness:0.85});materials.set('masonry',palette.brick);
-  const peachCanvas=document.createElement('canvas');peachCanvas.width=256;peachCanvas.height=512;
-  const peachContext=peachCanvas.getContext('2d');peachContext.fillStyle='#c98a68';peachContext.fillRect(0,0,256,512);
-  for(let column=0;column<4;column++)for(let board=-1;board<3;board++){
-    const y=board*256+(column%2?128:0);peachContext.fillStyle=['#e3a17c','#dfa079','#e5a47f','#e1a07b'][(column+board+4)%4];
-    peachContext.fillRect(column*64+1,y+1,62,254);
-    peachContext.fillStyle='rgba(165,103,71,0.10)';peachContext.fillRect(column*64+15,y+37,1,117);peachContext.fillRect(column*64+43,y+128,1,86);
+  const occlusion = new THREE.CanvasTexture(swatch(1024, () => {}));
+  occlusion.channel = 1;
+  textures.add(occlusion);
+  palette.brick = painted('masonry', 512, masonry, {}, 1024);
+  palette.oak = painted('oak', 512, oak, { roughness: 0.51 });
+  const peachMaterial = painted('parquet', 1024, parquet, { roughness: 0.59 });
+  const kitchenMaterial = painted('porcelain', 512, porcelain, { roughness: 0.52 });
+  function floorFinish(source) {
+    const key = 'floor-' + source.id;
+    if (!materials.has(key)) {
+      const mat = source.clone();
+      mat.aoMap = occlusion;
+      materials.set(key, mat);
+    }
+    return materials.get(key);
   }
-  const peachTexture=new THREE.CanvasTexture(peachCanvas);peachTexture.colorSpace=THREE.SRGBColorSpace;peachTexture.wrapS=peachTexture.wrapT=THREE.RepeatWrapping;textures.add(peachTexture);
-  const peachMaterial=new THREE.MeshStandardMaterial({map:peachTexture,roughness:0.87});materials.set('peach-boards',peachMaterial);
   function addMesh(parent, geometry, mat, x = 0, y = 0, z = 0) {
     geometries.add(geometry);
     const mesh = new THREE.Mesh(geometry, mat);
@@ -91,6 +105,9 @@ export function createScene(container, callbacks = {}) {
     return mesh;
   }
   function box(parent, w, h, d, mat, x = 0, y = h / 2, z = 0) { return addMesh(parent, new THREE.BoxGeometry(w, h, d), mat, x, y, z); }
+  function softBox(parent, w, h, d, radius, mat, x = 0, y = h / 2, z = 0) {
+    return addMesh(parent, new RoundedBoxGeometry(w, h, d, 1, radius), mat, x, y, z);
+  }
   function cyl(parent, radius, h, mat, x = 0, y = h / 2, z = 0, vertices = 12, top = radius) { return addMesh(parent, new THREE.CylinderGeometry(top, radius, h, vertices), mat, x, y, z); }
   function sphere(parent, radius, mat, x, y, z, detail = 0) { return addMesh(parent, new THREE.IcosahedronGeometry(radius, detail), mat, x, y, z); }
   function legs(group, top, spread = 0.3, mat = palette.darkwood) {
@@ -320,18 +337,26 @@ export function createScene(container, callbacks = {}) {
     return g;
   }
 
-  scene.add(new THREE.HemisphereLight('#eee4e3', '#716c59', 2));
-  const sun = new THREE.DirectionalLight('#fff0e7', 1.55);
-  sun.position.set(-14, 30, 15); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 27, bottom: -27, near: 1, far: 80 });
-  sun.shadow.normalBias = 0.025; sun.shadow.bias = -0.00005; sun.shadow.radius = 3; sun.target.position.set(12, 0, 12);
+  scene.add(new THREE.HemisphereLight('#fff5eb', '#edbb9d', 1.58));
+  const sun = new THREE.DirectionalLight('#ffe1b9', 2.09);
+  sun.position.set(-2, 28, -6);
+  sun.target.position.set(12, 0, 12);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 74 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = 0.013; sun.shadow.bias = -0.000055; sun.shadow.radius = 3.8;
   scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight('#e3ddeb', 0.4); fill.position.set(20, 12, -15); scene.add(fill);
+  const fill = new THREE.DirectionalLight('#c6e3ff', 0.81); fill.position.set(1, 8, 12); scene.add(fill);
 
   const world = new THREE.Group();
-  const grass = material('#767551', { roughness: 1 });
-  box(world, 120, 0.18, 120, grass, 12, -0.19, 12);
-  box(world, 24, 0.16, 24, grass, 12, -0.05, 12);
+  const grass = painted('herb-lawn', 512, lawn, { roughness: 1 });
+  for (const [size, level] of [[132, -0.19], [24, -0.054]]) {
+    const meadow = box(world, size, 0.18, size, grass, 12, level, 12);
+    const uv = meadow.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * size / 6, uv.getY(i) * size / 6);
+    meadow.castShadow = false;
+  }
   box(world, 30, 0.16, 2, material('#b9b6a6'), 12, -0.015, -1);
   box(world, 34, 0.1, 5.5, material('#666f6b'), 12, -0.08, -4.75);
   box(world, 32, 0.015, 0.1, palette.cream, 12, -0.019, -2.5);
@@ -392,23 +417,33 @@ export function createScene(container, callbacks = {}) {
     if (mode === 'hygiene') return material(Number(game?.stats?.cleanliness ?? 100) > 60 ? '#a4be8d' : '#c79377');
     if (mode === 'decor') return material(((tile.x * 7 + tile.z * 3) % 5) ? '#b6c694' : '#d0cc9e');
     if(tile.style==='peach')return peachMaterial;
+    if(tile.style==='kitchen')return kitchenMaterial;
     const base = floorColors[tile.style] || floorColors.wood;
     const col = new THREE.Color(base); const variance = ((tile.x * 13 + tile.z * 19) % 7 - 3) * 0.008;
     if (['checker','tile','tiles','kitchen'].includes(tile.style) && (tile.x + tile.z) % 2) col.multiplyScalar(tile.style === 'checker' ? 0.49 : 0.92); else col.offsetHSL(0,0,variance);
     return material(`#${col.getHexString()}`);
   }
-  function floorTile(tile,structure=new Set(),mode=view){
+  function floorTile(tile, structure = new Set(), mode = view, inRoom = false) {
     const group=new THREE.Group();group.position.set(tile.x+0.5,0,tile.z+0.5);group.userData={tile:{x:tile.x,z:tile.z}};
     const west=structure.has(cellKey(tile.x-1,tile.z))?0.5:0,east=structure.has(cellKey(tile.x+1,tile.z))?0.5:0;
     const north=structure.has(cellKey(tile.x,tile.z-1))?0.5:0,south=structure.has(cellKey(tile.x,tile.z+1))?0.5:0;
-    const peach=tile.style==='peach',base=box(group,(peach?1:0.996)+west+east,0.085,(peach?1:0.996)+north+south,tileMaterial(tile,mode),(east-west)/2,0.05,(south-north)/2);
-    if(peach){
-      const positions=base.geometry.attributes.position,uv=base.geometry.attributes.uv;
-      for(let i=0;i<uv.count;i++)uv.setXY(i,positions.getX(i)+base.position.x+tile.x+0.5,(positions.getZ(i)+base.position.z+tile.z+0.5)/4);
-    }else if((tile.style==='wood'||!tile.style)&&mode!=='decor'&&mode!=='hygiene'){
+    const source = tileMaterial(tile, mode);
+    const base = box(group, 1 + west + east, 0.09, 1 + north + south, inRoom ? floorFinish(source) : source, (east - west) / 2, 0.055, (south - north) / 2);
+    base.castShadow = false;
+    const { position, uv } = base.geometry.attributes;
+    const uv1 = new THREE.BufferAttribute(new Float32Array(uv.count * 2), 2);
+    for (let i = 0; i < uv.count; i++) {
+      const x = position.getX(i) + base.position.x + group.position.x;
+      const z = position.getZ(i) + base.position.z + group.position.z;
+      const scale = source === peachMaterial ? 4 : 1.6;
+      uv.setXY(i, x / scale, z / scale);
+      uv1.setXY(i, x / 24, 1 - z / 24);
+    }
+    base.geometry.setAttribute('uv1', uv1);
+    if((tile.style==='wood'||!tile.style)&&mode!=='decor'&&mode!=='hygiene'){
       const seam=material('#9b7957',{transparent:true,opacity:0.38});
-      for(const x of [-0.25,0.25])box(group,0.009,0.003,0.995,seam,x,0.095,0);
-      box(group,0.495,0.003,0.009,seam,-0.25,0.096,(tile.x+tile.z)%2?0.2:-0.22);
+      for(const x of [-0.25,0.25])box(group,0.009,0.003,0.995,seam,x,0.101,0);
+      box(group,0.495,0.003,0.009,seam,-0.25,0.102,(tile.x+tile.z)%2?0.2:-0.22);
     }
     return group;
   }
@@ -421,7 +456,7 @@ export function createScene(container, callbacks = {}) {
     // Only extend under bare walls. Overlapping floor tiles flicker at shallow angles.
     for (const tile of tiles) structure.delete(cellKey(tile.x, tile.z));
     for(const tile of tiles) {
-      const group=floorTile(tile,structure);
+      const group=floorTile(tile,structure,view,true);
       floorLayer.add(group); floorMeshes.set(cellKey(tile.x,tile.z),group);
     }
     batches.replace('floors', [floorLayer]);
@@ -589,7 +624,11 @@ export function createScene(container, callbacks = {}) {
       }
       const skipContents = node => node.userData.supply;
       if (wallsDirty) batches.replace('architecture', walls, skipContents);
-      if (furnishingsDirty) batches.replace('furnishings', furnishings, skipContents);
+      if (furnishingsDirty) {
+        contactField(occlusion.image, game.objects);
+        occlusion.needsUpdate = true;
+        batches.replace('furnishings', furnishings, skipContents);
+      }
       if (appliancesDirty) batches.replace('appliances', appliances, skipContents);
       wallsDirty = furnishingsDirty = appliancesDirty = false;
     }
