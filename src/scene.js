@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from './finishes.js';
 import { neighborhood } from './neighborhood.js';
 import { traffic } from './traffic.js';
+import { receiving } from './receiving.js';
 import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
@@ -214,6 +215,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
 
   neighborhood(tools, garden, batches.replace);
   const street = traffic(tools, batches);
+  const delivery = receiving(scene, { ...tools, ingredientModel }, batches, lights, groundAt);
+  let resetPorter = true;
   let property;
   const ownership = new THREE.Group();
   const cursor = box(scene, 1.01, 0.025, 1.01, material('#d4c47f', { transparent:true, opacity:0.42, depthWrite:false }), 0,0.055,0); cursor.visible = false;
@@ -411,7 +414,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const contacts = ambientContacts(scene);
   const rinse = createRinse(scene);
   const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces });
-  let actors = [];
+  let actors = [], pedestrians = [];
   function makePerson(data, staff) {
     const group = personModel(data, staff);
     group.position.set(data.x + 0.5, personHeight(data, group), data.z + 0.5);
@@ -448,6 +451,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       clearChildren(group); peopleLayer.remove(group); people.delete(id);
     }
     actors = [...people.values()];
+    pedestrians = [...actors, delivery.actor];
   }
   const findObject = id => objects.get(id)?.userData.data;
   function findWare(id) {
@@ -504,8 +508,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const chairs = [], forks = [];
   const settingsInUse = new Map();
   let syncChairs, syncForks, syncBaskets;
-  function syncService(reset) {
-    street.sync(game, reset);
+  function syncService(reset, layoutChanged) {
+    resetPorter ||= reset;
+    street.sync(game, reset, layoutChanged);
     hearth.update(game, objects, reset);
     rinse.sync(game.staff, objects, game.supplies?.ware);
     stageReturns();
@@ -557,7 +562,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
     const time = game.elapsed + fraction;
-    street.draw(game, fraction);
+    const visit = street.draw(game, fraction);
+    delivery.draw(visit, time, dt, paused, resetPorter);
+    resetPorter = false;
     if (hearth.draw(time)) syncBaskets();
     drawWashers(fraction);
     rinse.draw(fraction);
@@ -613,7 +620,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
     }
     if (forkMoved) syncForks();
-    openings.draw(actors, time);
+    openings.draw(pedestrians, time);
   }
   function syncTableProps() {
     if(game?.supplies){for(const group of tableProps.values()){clearChildren(group);propsLayer.remove(group);}tableProps.clear();return;}
@@ -1171,7 +1178,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     needsRender = false;
     dt = Math.min(dt, 0.1);
     if (game) animateService(dt * game.speed);
-    contacts.draw(actors, groundAt, chairs, street);
+    contacts.draw(pedestrians, groundAt, chairs, street);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();
@@ -1200,7 +1207,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if (layout || replaced) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
       } else if (view === 'hygiene') syncFloors();
-      syncPeople(replaced); syncTableProps(); syncSupplies(replaced); syncService(replaced);
+      syncPeople(replaced); syncTableProps(); syncSupplies(replaced); syncService(replaced, layout);
       if (stepping) {
         // Run the pose through the same arrival and turn as a playing quarter
         // second. Draw only the endpoint. The simulation stays paused.
@@ -1225,7 +1232,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

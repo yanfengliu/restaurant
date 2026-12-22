@@ -297,7 +297,21 @@ function serviceArms(group, heading, forward, distance, service) {
   m.sandwich = null;
   m.fork = null;
   m.scoop = null;
-  if (m.seated > 0.001) {
+  if (service?.resting && m.seated > 0.001) {
+    // Brace against the upper legs, following their actual changing angle.
+    // Move outward first so relaxed arms clear the knees during the rise.
+    const free = 1 - smooth(m.seated, 0.45, 0.97);
+    const weight = smooth(m.seated, 0.013, 0.482);
+    for (const side of ['L', 'R']) {
+      const hip = worldPoint(u.bones['thigh' + side]);
+      const knee = worldPoint(u.bones['shin' + side]);
+      const leg = knee.clone().sub(hip).normalize();
+      const normal = leg.clone().cross(right).normalize();
+      const centre = hip.lerp(knee, 0.63).addScaledVector(normal, 0.111 + 0.04 * Math.sin(free * Math.PI))
+        .addScaledVector(side === 'L' ? left : right, 0.009 + free * 0.16);
+      reach(group, side, weight, group.worldToLocal(centre), normal.negate(), leg);
+    }
+  } else if (m.seated > 0.001) {
     const edge = Math.max(0.35, distance - 0.43);
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
     const palmRight = new THREE.Vector3(0.25, 0.868, edge);
@@ -444,6 +458,12 @@ function serviceArms(group, heading, forward, distance, service) {
   }
   // Interpolate in contact space from the lip of the worktop to a level
   // forearm. A pickup starts BEFORE the engine switches the dish owner.
+  if (service?.parcel?.hold) {
+    const { hold, leftHandle, rightHandle, across, along } = service.parcel;
+    m.elbows = 0.17;
+    reach(group, 'L', hold, group.worldToLocal(leftHandle.clone()), across, along);
+    reach(group, 'R', hold, group.worldToLocal(rightHandle.clone()), across.clone().negate(), along);
+  }
   const contact = handoff && action !== 'blocked' ? handoff : null;
   if (contact) {
     m.contact = contact.clone();
@@ -679,11 +699,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (service) {
     const sit = seated ? 1 : 0;
     motion.seatingTime = initial ? sit : clamp((motion.seatingTime || 0) + dt * (sit ? 2.34 : -3.37), 0, 1);
-    motion.seated = smooth(motion.seatingTime, 0, 1);
+    motion.seated = service.benchSeat ?? smooth(motion.seatingTime, 0, 1);
   } else {
     motion.seated += ((seated ? 1 : 0) - motion.seated) * blend;
   }
-  motion.walk += ((moving && !seated ? 1 : 0) - motion.walk) * blend;
+  motion.walk += ((moving && !seated ? service?.strideAmount ?? 1 : 0) - motion.walk) * blend;
   motion.carry += ((carrying ? 1 : 0) - motion.carry) * (initial ? 1 : 1 - Math.exp(-dt * 8));
   const action = service?.action || '';
   motion.clock = service?.clock || 0;
@@ -746,15 +766,17 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // upper arm and forearm at their authored lengths.
   const depth = (service?.handoff || motion.contact)?.z || 0;
   const lean = smooth(depth, 0.729, 1.06) * Math.max(0, reachForward - rackReach);
-  const balancing = act * motion.carry * (1 - reachForward);
+  const parcel = service?.parcel;
+  const balancing = act * motion.carry * (1 - reachForward) + (parcel?.hold || 0);
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
+  if (service?.benchSeat) bones.root.position.y += 0.012 * motion.seated;
   bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward - 0.018 * lean - 0.056 * rackReach + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
   bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.038 * lean - 0.089 * rackReach + 0.035 * balancing;
   bones.root.position.x += -0.061 * pour - 0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.spine, (service?.benchLean || 0) + (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
@@ -764,11 +786,12 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const shoulder = clamp(glance, -1, 1) * (working > 0.02 || motion.touch > 0.02 || motion.carry > 0.02 ? 0 : motion.seated ? 0.154 : 0.11);
     turn(bones.chest, shoulder, up);
     turn(bones.neck, clamp(glance - shoulder, -0.78, 0.78), up);
+    const receiving = parcel ? parcel.hold * (0.065 + 0.253 * parcel.reach) : 0;
     const note = motion.gesture === 'write' ? motion.actionWeight * (0.271 - 0.12 * (reply?.attention || 0)) : 0;
     const listen = reply && !reply.server ? reply.attention : 0;
     const read = motion.gesture === 'menu' && !reply ? motion.actionWeight * 0.149 : 0;
     turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
-      0.078 * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read +
+      0.078 * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read + receiving +
       0.085 * (reply?.nod || 0) - 0.365 * listen);
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
     u.mesh.morphTargetInfluences[0] = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
@@ -869,6 +892,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   }
   if (hold === 'fry') gripR = 0.92 * w * (service?.plating?.hold || 0);
   if (hold === 'sandwich') gripL = gripR = 0.31 * w;
+  if (parcel?.hold) gripL = gripR = 0.64 * parcel.hold;
   if (hold === 'menu') gripL = gripR = 0.35 * w;
   if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
   if (service?.chairGrip) {

@@ -504,9 +504,9 @@ export function createCuisine({ addMesh, material }) {
   const metal = material('#ffffff', { vertexColors: true, roughness: 0.39, metalness: 0.25 });
   const clear = material('#ffffff', { vertexColors: true, roughness: 0.18, transparent: true, opacity: 0.42, depthWrite: false });
 
-  function ingredientModel(id) {
+  function ingredientModel(id, loose = false) {
     const group = new THREE.Group(), m = new Sculpture();
-    marketBox(m);
+    if (!loose) marketBox(m);
     if (id === 'coffee') coffee(m);
     else if (id === 'flour' || id === 'rice') sack(m, id === 'flour');
     else if (id === 'steak' || id === 'chicken') butcher(m, id === 'steak');
