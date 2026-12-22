@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { DAY_SECONDS, INGREDIENT_DAYS } from './engine.js';
 import { road } from './neighborhood.js';
-import { vehicles } from './vehicles.js';
+import { vehicles, bayOffset } from './vehicles.js';
+import { runnerRoute, receivingRoute, runnerTiming, reviseApproach, runnerReceipt, bayCycle } from './runner.js';
 
 const daySpan = DAY_SECONDS * INGREDIENT_DAYS;
 const stopX = 5.3;
@@ -24,8 +25,9 @@ function travel(seconds) {
 // A lane change with zero curvature and yaw at either end. Include the
 // extra distance travelled along the curve in wheel rotation. At this
 // slope the second-order arc length approximation is within 0.02 mm.
-export function deliveryPose(offset, scheduled = true) {
-  const t = scheduled ? Math.min(0, offset + 2.1) + Math.max(0, offset - 2.4) : offset;
+export function deliveryPose(offset, scheduled = true, timing) {
+  const park = timing?.park ?? -2.1, depart = timing?.depart ?? 2.4;
+  const t = scheduled ? Math.min(0, offset - park) + Math.max(0, offset - depart) : offset;
   const distance = scheduled ? Math.sign(t) * travel(Math.abs(t)) : speed * t;
   const x = stopX + distance;
   const u = scheduled ? Math.min(1, Math.abs(distance) / toRoad) : 1;
@@ -34,13 +36,13 @@ export function deliveryPose(offset, scheduled = true) {
   const curvature = 60 * u * (1 - u) * (1 - 2 * u) * offCentre / toRoad ** 2;
   const integral = u ** 5 * (0.2 - 2 * u / 3 + 6 * u ** 2 / 7 - u ** 3 / 2 + u ** 4 / 9);
   const extra = scheduled ? 450 * offCentre ** 2 / toRoad * integral : 0;
-  const flashing = scheduled && offset >= -3.4 && offset < 3.1;
+  const flashing = scheduled && offset >= park - 1.3 && offset < depart + 0.7;
   return {
     x, z: -4.4 + offCentre * ramp,
     yaw: Math.atan(slope) * Math.sign(t),
     steer: Math.atan(2.687 * curvature / (1 + slope * slope) ** 1.5),
     advance: distance + Math.sign(t) * extra,
-    signal: flashing && Math.sin((offset + 3.4) * 2.68 * Math.PI) > -0.08,
+    signal: flashing && Math.sin((offset - park + 1.3) * 2.68 * Math.PI) > -0.08,
   };
 }
 
@@ -87,28 +89,73 @@ export function traffic(tools, batches) {
         mark(x + m[0] * a + m[8] * b, road + 0.006, z + m[2] * a + m[10] * b, 0.28, 0.206, 0.87, shell.rotation.y);
       }
     }
-    return { drive, shade };
+    return { drive, shade, shell };
   }
   const compact = mount('hatchback', makers.compact());
-  const van = mount('delivery', makers.van(indicators));
-  let scheduled, visit;
+  const truck = makers.van(indicators);
+  const van = mount('delivery', truck);
+  const hatch = batches.replace('delivery-hatch', [truck.hatch]);
+  const tray = batches.replace('delivery-tray', [truck.tray]);
+  const state = {};
+  let date, timing;
 
-  function sync(game, reset) {
+  function sync(game, reset, layout = false) {
     const offset = deliveryOffset(game);
-    const date = Math.round(game.calendarSeconds + game.accumulator - offset);
-    // Latch the driver's itinerary before the van enters the block. Editing
-    // a recurring batch cannot make a vehicle teleport under the camera.
-    if (reset || visit !== date || Math.abs(offset) > 16) {
-      visit = date;
-      scheduled = Object.values(game.supplies.ingredientBatches).some(amount => amount > 0);
+    const next = Math.round(game.calendarSeconds + game.accumulator - offset);
+    const fresh = reset || date !== next;
+    if (fresh || layout) {
+      // Only renovations and a new trip need a route solve. Keep a moving
+      // vehicle on its timetable if a builder closes the receiving lane.
+      const route = receivingRoute(game, runnerRoute(game));
+      if (fresh || !state.locked || !state.scheduled) {
+        state.route = route;
+        timing = route && runnerTiming(route);
+      } else if (state.route) {
+        state.route = reviseApproach(game, state.route, route, offset, timing);
+        state.pending = route;
+      }
     }
+    if (fresh) {
+      delete state.pending;
+      state.accepted = false;
+      state.locked = false;
+      date = next;
+    }
+    if ('pending' in state && offset >= timing.depart + 6.44) {
+      state.route = state.pending;
+      delete state.pending;
+    }
+    if (!state.locked) {
+      const batches = game.supplies.ingredientBatches;
+      state.scheduled = Object.values(batches).some(amount => amount > 0);
+      state.locked = offset >= (timing?.park ?? -2.1) - 11.5;
+      if (state.locked) {
+        // Show the two largest consignments on top of the case. Order edits
+        // still apply to the bill, but cannot repack a moving truck.
+        state.manifest = Object.keys(batches).filter(id => batches[id])
+          .sort((a, b) => batches[b] - batches[a]).slice(0, 2);
+      }
+    }
+    state.accepted ||= runnerReceipt(game, offset);
+    state.timing = state.scheduled ? timing : null;
   }
 
   function draw(game, fraction) {
-    const route = deliveryPose(deliveryOffset(game, fraction), scheduled);
+    const t = state.t = deliveryOffset(game, fraction);
+    const route = state.truck = deliveryPose(t, state.scheduled, state.timing);
+    state.returning = t >= 0 && (!state.accepted || !state.route?.dock);
+    state.bay = bayCycle(t, state.route && state.timing, state.returning);
     indicators.emissiveIntensity = route.signal ? 4.8 : 0;
     van.drive(route);
+    hatch.visible = tray.visible = van.shell.visible;
+    if (van.shell.visible) {
+      const { slide, lift, reach } = bayOffset(state.bay.open, state.bay.extend);
+      hatch.position.set(slide, 0, lift).applyQuaternion(van.shell.quaternion).add(van.shell.position);
+      tray.position.set(0, 0, reach).applyQuaternion(van.shell.quaternion).add(van.shell.position);
+      hatch.rotation.y = tray.rotation.y = route.yaw;
+    }
     compact.drive(passingPose(game.calendarSeconds + fraction));
+    return state;
   }
 
   function shade(mark) { compact.shade(mark); van.shade(mark); }

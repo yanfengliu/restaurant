@@ -406,6 +406,17 @@ export function getRecipeStatus(game) {
   });
 }
 
+// Preserve the current receipt after the short news list rolls over. A save
+// can also resume a recent delivery from the existing event history.
+const paidShipments = new WeakMap();
+const deliveryNotice = 'Ingredient delivery arrived: $';
+
+export function ingredientReceived(game) {
+  const day = game.supplies.ingredientNextDay - INGREDIENT_DAYS;
+  return day > 0 && (paidShipments.get(game) === day || game.events.some(e =>
+    e.day === day && e.text.startsWith(deliveryNotice) && Number.parseInt(e.text.slice(deliveryNotice.length), 10) > 0));
+}
+
 function updateDeliveries(game) {
   if (game.calendarSeconds >= (game.supplies.ingredientNextDay - 1) * DAY_SECONDS) {
     const plan = ingredientDeliveryPlan(game);
@@ -416,7 +427,8 @@ function updateDeliveries(game) {
         const existing = game.supplies.stocks.find((entry) => entry.storageId === stock.storageId && entry.ingredientId === stock.ingredientId);
         if (existing) existing.quantity += stock.quantity; else game.supplies.stocks.push(stock);
       }
-      event(game, `Ingredient delivery arrived: $${plan.cost}.`);
+      paidShipments.set(game, game.supplies.ingredientNextDay);
+      event(game, `${deliveryNotice}${plan.cost}.`);
     }
     game.supplies.ingredientNextDay += INGREDIENT_DAYS;
   }

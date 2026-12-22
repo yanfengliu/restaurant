@@ -5,6 +5,21 @@ const sides = [-1, 1], tau = PI * 2;
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = x => Math.max(0, Math.min(x, 1));
 
+// Local offsets in metres. First unseat the insulated plug, then roll the
+// panel back. Extend the tray only after opening and retract before closing.
+export function bayOffset(open = 0, extension = 0) {
+  const lift = clamp(open / 0.18);
+  const slide = clamp((open - 0.18) / 0.82);
+  return {
+    slide: slide ? -0.91 * slide : 0,
+    lift: 0.056 * lift * lift * (3 - 2 * lift),
+    reach: 0.485 * clamp(extension),
+  };
+}
+
+const bayX = -0.65, bayY = 1.535;
+const parcelZ = 0.66, deck = 1.048;
+
 // Four finishes are shared across both models. Panels carry their own linear
 // vertex tints so dark wells, curved glazing and badges can all be instanced.
 export function vehicles({ addMesh, material, box, softBox, craft }) {
@@ -405,9 +420,169 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
     }
   }
 
+  // The refrigerated shell has a continuous flat face between its corner
+  // radii. Keep the rolled sides and roof, replace just that near-side face
+  // with four panels around the opening. The opposite flank stays intact.
+  function cutBay(body, shell, w) {
+    const { index, attributes: { position } } = shell.geometry;
+    const face = i => abs(position.getZ(i) - w) < 1e-6;
+    const keep = [];
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+      if (!face(a) || !face(b) || !face(c)) keep.push(a, b, c);
+    }
+    shell.geometry.setIndex(keep);
+    const left = bayX - 0.42, right = bayX + 0.42;
+    const panel = (x0, x1, y0, y1) =>
+      box(body, x1 - x0, y1 - y0, 0.09, cream, (x0 + x1) / 2, (y0 + y1) / 2, w - 0.045);
+    panel(-1.96, left, 0.979, 2.203);
+    panel(right, 0.28, 0.979, 2.203);
+    panel(left, right, 0.979, 1.019);
+    panel(left, right, 2.05, 2.203);
+
+    // Shallow pressed beads stiffen the broad side panels. Their crests
+    // must stay behind the back of the sliding door even at mid-travel.
+    for (const x of [-1.824, -1.63, -1.436, -1.242, -0.061, 0.133]) {
+      grid(body, enamel, 4, 6, (u, v, i, j) => {
+        const height = [0, 0.009, 0.03, 0.694, 0.715, 0.724][j];
+        const swell = [0, 0.48, 1, 1, 0.48, 0][j];
+        const ridge = [0, 0.76, 1, 0.76, 0][i];
+        return [x + (u - 0.5) * (0.037 + 0.032 * swell), 1.232 + height,
+          w - 0.001 + 0.009 * ridge * swell, cream.color, 0.966 + 0.05 * ridge - 0.09 * u];
+      });
+    }
+
+    // A single folded reveal returns into the cabinet on all four sides.
+    // Work from the bright outer trim towards the dark compression seal.
+    const lip = [
+      [0.026, 0.884, 0x424d52], [0.026, 0.898, 0xa7b2ae], [0.021, 0.904, 0xf3f4e5],
+      [0.016, 0.904, 0xb0b6b5], [0.014, 0.901, 0x243637], [0.004, 0.901, 0x14252d],
+      [0, 0.889, 0x354246], [0, 0.798, 0x809394],
+    ];
+    grid(body, alloy, 20, lip.length, (u, v, i, j) => {
+      const [pad, z, color] = lip[j], q = Math.floor(i / 5);
+      const a = (q + i % 5 / 4) * PI / 2, r = 0.025 + pad;
+      return [bayX + (q === 0 || q === 3 ? 0.376 : -0.376) + r * cos(a),
+        bayY + (q < 2 ? 0.487 : -0.487) + r * sin(a), z, color];
+    }, false, true);
+  }
+
+  function coldShelf(body) {
+    const liner = paint(0x82aaad), shadow = paint(0x29464e), frost = paint(0xc0e0d9);
+    box(body, 0.84, 1.03, 0.023, shadow, bayX, bayY, 0.123);
+    // Drain channels run under the cassette, clear of the moving beam.
+    grid(body, alloy, 40, 3, (u, v, i) => {
+      const rib = [0, 0.95, 1, 0.23][i % 4];
+      return [bayX + (u - 0.5) * 0.789, 1.0205 + rib * 0.003, 0.798 - 0.668 * v,
+        0xb7cccb, (0.56 + rib * 0.44) * (1 - 0.42 * v)];
+    });
+    box(body, 0.828, 0.025, 0.711, liner, bayX, 2.057, 0.482);
+    for (const side of sides) {
+      box(body, 0.02, 1.031, 0.706, liner, bayX + side * 0.413, bayY, 0.48);
+      // Stationary U channels around the two outboard runners. There is
+      // still 16 cm of overlap between the rails at full extension.
+      box(body, 0.047, 0.062, 0.684, steel, bayX + side * 0.378, 1.051, 0.515);
+      for (const y of [1.0235, 1.062]) {
+        box(body, 0.07, 0.007, 0.686, silver, bayX + side * 0.338, y, 0.516);
+      }
+      box(body, 0.009, 0.02, 0.676, black, bayX + side * 0.35, 1.043, 0.516);
+      for (const y of [1.505, 1.797]) {
+        box(body, 0.031, 0.025, 0.601, steel, bayX + side * 0.39, y, 0.458);
+      }
+    }
+    // Upper chilled shelf, fluted return-air grille and satin light strip.
+    box(body, 0.784, 0.024, 0.555, frost, bayX, 1.526, 0.422);
+    box(body, 0.79, 0.033, 0.019, silver, bayX, 1.531, 0.699);
+    box(body, 0.765, 0.015, 0.006, teal, bayX, 1.534, 0.709);
+    box(body, 0.686, 0.241, 0.125, edge, bayX, 1.866, 0.197);
+    for (let i = -2; i <= 2; i++) {
+      box(body, 0.657, 0.014, 0.044, steel, bayX, 1.87 + 0.044 * i, 0.26).rotation.x = 0.44;
+    }
+    box(body, 0.68, 0.044, 0.06, frost, bayX, 2.025, 0.672);
+    box(body, 0.599, 0.034, 0.022, reflector, bayX, 2.023, 0.7);
+    for (let i = -3; i <= 3; i++) {
+      box(body, 0.012, 0.439, 0.014, liner, bayX + i * 0.104, 1.266, 0.137);
+    }
+  }
+
+  function tracks(body, hatch) {
+    for (const s of sides) {
+      const y = s > 0 ? 2.108 : 0.978;
+      box(body, 1.739, 0.042, 0.027, steel, -1.093, y, 0.903);
+      box(body, 1.716, 0.03, 0.005, black, -1.093, y, 0.917);
+      box(body, 1.742, 0.01, 0.111, silver, -1.093, y + s * 0.024, 0.948);
+      box(body, 1.736, 0.012, 0.008, steel, -1.093, y + s * 0.025, 1.004);
+      for (const stop of [-1.932, -0.257]) box(body, 0.034, 0.038, 0.084, edge, stop, y, 0.961);
+      for (const x of [bayX - 0.315, bayX + 0.315]) {
+        box(hatch, 0.041, 0.069, 0.016, steel, x, y - s * 0.036, 0.934);
+        post(hatch, [x, y, 0.937], [x, y, 0.953], 0.019, steel, 0.019, 12);
+        post(hatch, [x, y, 0.953], [x, y, 0.958], 0.009, silver, 0.008, 8);
+      }
+    }
+  }
+
+  function slidingDoor(body, hatch, center, w) {
+    // The cold plug seats inside the gasket. Only the outer skin overlaps
+    // the body. The carriage takes the skins and their artwork with it.
+    function skin(width, height, depth, radius, fillet, mat, z) {
+      slab(hatch, width, depth, height, radius, fillet, mat, bayX, bayY, z, 5).rotation.x = PI / 2;
+    }
+    skin(0.774, 0.978, 0.054, 0.049, 0.011, steel, 0.893);
+    skin(0.896, 1.069, 0.014, 0.043, 0.004, steel, 0.916);
+    skin(0.89, 1.063, 0.046, 0.041, 0.013, cream, 0.937);
+    tracks(body, hatch);
+    for (const [y, height, hue] of [[1.101, 0.038, teal], [1.146, 0.013, citrus], [2.037, 0.013, teal]]) {
+      for (const side of sides) {
+        const a = bayX + side * 0.427, b = center + side * 1.11;
+        box(body, abs(b - a), height, 0.008, hue, (a + b) / 2, y, w);
+      }
+      box(hatch, 0.88, height, 0.007, hue, bayX, y, 0.96);
+    }
+    const artwork = new THREE.Group();
+    fruit(artwork, 1, 0);
+    artwork.scale.setScalar(0.61);
+    artwork.position.set(-0.219, 0.613, 0.96);
+    hatch.add(artwork);
+    // Recessed vertical pull, two bright feet and a turn catch.
+    const x = bayX + 0.369;
+    softBox(hatch, 0.082, 0.324, 0.018, 0.006, paint(0x293537, alloy), x, 1.458, 0.966);
+    for (const y of [1.364, 1.552]) {
+      post(hatch, [x, y, 0.967], [x, y, 0.997], 0.023, silver, 0.012, 8);
+    }
+    post(hatch, [x, 1.36, 0.996], [x, 1.556, 0.996], 0.012, silver, 0.012, 8);
+    post(hatch, [x, 1.323, 0.97], [x, 1.323, 0.979], 0.012, silver, 0.011, 10);
+    box(hatch, 0.004, 0.014, 0.002, steel, x, 1.323, 0.979);
+  }
+
+  function slidingTray(tray) {
+    // Nothing is raised above the non-slip contact plane. Both hands
+    // can come in low under a parcel without snagging the tray sides.
+    slab(tray, 0.554, 0.014, 0.357, 0.03, 0.004, silver, bayX, deck - 0.015, parcelZ, 4);
+    slab(tray, 0.498, 0.008, 0.309, 0.022, 0.003, edge, bayX, deck - 0.004, parcelZ, 4);
+    const lip = paint(0xfa6f1a, alloy);
+    for (const side of sides) {
+      const x = bayX + side * 0.303;
+      box(tray, 0.067, 0.013, 0.633, steel, x, deck - 0.0115, 0.5315);
+      box(tray, 0.063, 0.004, 0.628, silver, x, deck - 0.003, 0.5315);
+      box(tray, 0.012, 0.001, 0.24, edge, x, deck - 0.0005, 0.661);
+      for (const z of [0.517, 0.805]) {
+        post(tray, [x, deck - 0.009, z], [x, deck, z], 0.01, steel, 0.009, 8);
+      }
+      box(tray, 0.082, 0.018, 0.018, silver, x, deck - 0.009, 0.848);
+      post(tray, [x, deck - 0.009, 0.853], [x, deck - 0.009, 0.86], 0.006, steel, 0.005, 8);
+    }
+    box(tray, 0.555, 0.016, 0.022, steel, bayX, deck - 0.010, 0.841);
+    box(tray, 0.269, 0.009, 0.009, lip, bayX, deck - 0.010, 0.852);
+  }
+
   function cargo(body) {
     const w = 0.89, center = -0.84;
-    slab(body, 2.46, 1.354, w * 2, 0.11, 0.065, cream, center, 1.591, 0, 4);
+    const hatch = new THREE.Group(), tray = new THREE.Group();
+    const shell = slab(body, 2.46, 1.354, w * 2, 0.11, 0.065, cream, center, 1.591, 0, 4);
+    cutBay(body, shell, w);
+    coldShelf(body);
+    slidingDoor(body, hatch, center, w);
+    slidingTray(tray);
     slab(body, 2.493, 0.074, 1.806, 0.11, 0.018, teal, center, 0.982, 0, 3);
     slab(body, 2.487, 0.046, 1.796, 0.11, 0.01, steel, center, 2.16, 0, 3);
     for (let i = -2; i <= 2; i++) {
@@ -421,10 +596,12 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
       for (let i = 0; i < 6; i++) {
         box(body, 0.149, 0.027, 0.015, edge, 0.598, 2.006 + i * 0.032, sign * 0.568);
       }
-      box(body, 2.243, 0.038, 0.009, teal, center, 1.101, sign * w);
-      box(body, 2.236, 0.013, 0.009, citrus, center, 1.146, sign * w);
-      box(body, 2.224, 0.013, 0.009, teal, center, 2.072, sign * w);
-      fruit(body, sign, w);
+      if (sign < 0) {
+        box(body, 2.243, 0.038, 0.009, teal, center, 1.101, -w);
+        box(body, 2.236, 0.013, 0.009, citrus, center, 1.146, -w);
+        box(body, 2.224, 0.013, 0.009, teal, center, 2.072, -w);
+        fruit(body, sign, w);
+      }
       const z = 0.383 * sign;
       box(body, 0.028, 1.118, 0.761, edge, -2.074, 1.589, z);
       softBox(body, 0.038, 1.079, 0.721, 0.018, cream, -2.078, 1.589, z);
@@ -436,6 +613,7 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
       box(body, 0.033, 0.061, 0.192, edge, -2.124, 1.506, sign * 0.23);
       box(body, 0.019, 0.039, 0.128, ruby, -2.089, 2.168, sign * 0.662);
     }
+    return { hatch, tray };
   }
 
   function build(spec) {
@@ -444,8 +622,8 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
     cabin(body, spec.refrigerated, spec.tint);
     doors(body, spec);
     fascia(body, spec);
-    if (spec.refrigerated) cargo(body);
-    return rollingStock(body, spec);
+    const bay = spec.refrigerated ? cargo(body) : null;
+    return { ...rollingStock(body, spec), ...bay };
   }
 
   // All dimensions are in metres. Length, track, tyre and body widths here

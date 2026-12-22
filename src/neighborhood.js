@@ -174,7 +174,7 @@ export function neighborhood(tools, garden, install) {
   ground(yard, 12, 12, 24, 24, top, grass, 5.2);
   // The complete 24 by 24 plot remains unobstructed at every ownership
   // level. The flush walk and its terracotta edge stop under the threshold.
-  ground(yard, 11.5, 3.28, 2.2, 6.56, top + 0.002, stone, 1.6);
+  ground(yard, 11.5, 3.28, 2.2, 6.56, top + 0.0008, stone, 1.6);
   for (const side of sides) {
     box(yard, 0.13, 0.022, 6.56, border, 11.5 + side * 1.146, top - 0.008, 3.28);
     box(yard, 0.043, 0.022, 6.56, clinker, 11.5 + side * 1.051, top - 0.008, 3.28);
@@ -204,7 +204,7 @@ export function neighborhood(tools, garden, install) {
       treeWell(boulevard, x, z - side * 0.416, seed * (side > 0 ? 1 : 3));
     }
     for (const x of [-1.45, 6.52, 17.34, 24.2]) postLight(boulevard, x, z - side * 0.892);
-    for (const x of [4.826, 18.96]) bench(boulevard, x, z - side * 0.835, side > 0 ? 0 : Math.PI);
+    for (const x of [side > 0 ? 0 : 4.826, 18.96]) bench(boulevard, x, z - side * 0.835, side > 0 ? 0 : Math.PI);
     for (const x of [9.91, 13.09]) {
       const pz = z - side * 1.022;
       cyl(boulevard, 0.064, 0.735, iron, x, top + 0.3675, pz, 10, 0.044);

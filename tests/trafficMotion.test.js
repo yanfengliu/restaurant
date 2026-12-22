@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createGame, deserialize, dispatch, getSupplies, serialize, tick } from '../src/engine.js';
 import { deliveryOffset, deliveryPose, passingPose, traffic } from '../src/traffic.js';
+import { runnerPose } from '../src/runner.js';
 import { road } from '../src/neighborhood.js';
 import { staticGeometry } from '../src/staticGeometry.js';
 import { workbench } from './fixtures/bench.js';
@@ -95,7 +96,7 @@ test('receipt blocked for lack of cash stops at the same curb without conjuring 
 });
 
 test('real body, four wheel matrices, contact shadows and signals follow a paused and resumed delivery', t => {
-  const s = street(t), game = advance(createGame(), 132);
+  const s = street(t), game = advance(createGame(), 119.5);
   const van = s.shells.delivery, wheels = s.wheels['delivery-wheels'];
   const lamp = van.children.find(child => child.material.emissive.getHex() !== 0).material;
   s.sync(game, true);
@@ -119,7 +120,10 @@ test('real body, four wheel matrices, contact shadows and signals follow a pause
   const turn = wheels[0].rotation.z;
   frame();
   assert.notEqual(turn, wheels[0].rotation.z);
-  for (let i = 0; i < 180; i++) { tick(game, 1 / 60); frame(); }
+  // With the loading hatch in use the van stops before pickup at
+  // 120.51 s and stays until the porter is back at 147.54 s.
+  for (let i = 0; i < 930; i++) { tick(game, 1 / 60); frame(); }
+  near(deliveryOffset(game), 0);
   const paused = wheels.map(w => w.matrixWorld.clone());
   assert.ok(dispatch(game, { type: 'SPEED', speed: 0 }).ok);
   tick(game, 3);
@@ -127,8 +131,8 @@ test('real body, four wheel matrices, contact shadows and signals follow a pause
   assert.deepEqual(wheels.map(w => w.matrixWorld), paused);
   near(van.position.x, 5.3);
   assert.ok(dispatch(game, { type: 'SPEED', speed: 1 }).ok);
-  for (let i = 0; i < 240; i++) { tick(game, 1 / 60); frame(); }
-  assert.ok(blinks >= 7 && blinks <= 10);
+  for (let i = 0; i < 885; i++) { tick(game, 1 / 60); frame(); }
+  assert.ok(blinks >= 38 && blinks <= 40, 'flashes at 1.34 Hz across the longer dwell ' + blinks);
   assert.equal(lastSignal, 0);
   assert.ok(van.position.x > 6);
   assert.notEqual(wheels[0].rotation.z, 0);
@@ -158,4 +162,38 @@ test('a late order edit cannot teleport a vehicle and a disabled route drives th
   assert.ok(van.position.x < parked.x - 3);
   near(van.position.z, -4.4);
   near(van.rotation.y, 0);
+});
+
+test('a new planter on the approach preserves a moving porter and his booked stop', t => {
+  const s = street(t);
+  for (const at of [121, 127.5, 131]) {
+    const game = advance(createGame(), at);
+    s.sync(game, true);
+    const pose = () => {
+      const { route, t, timing } = s.draw(game, game.accumulator);
+      return runnerPose(route, t, timing);
+    };
+    const here = pose();
+    const van = s.shells.delivery;
+    const parked = van.position.clone();
+    assert.ok(dispatch(game, { type: 'PLACE', itemType: 'plant', x: 12, z: 4 }).ok);
+    s.sync(game, false, true);
+    const after = pose();
+    near(here.x, after.x);
+    near(here.z, after.z);
+    near(here.yaw, after.yaw);
+    assert.deepEqual(van.position, parked);
+    assert.equal(s.draw(game, game.accumulator).route.dock.x, 12.5);
+    let previous = after;
+    for (let i = 1; i <= (154 - at) * 60; i++) {
+      tick(game, 1 / 60);
+      s.sync(game, false);
+      const p = pose();
+      assert.ok(Math.hypot(p.x - previous.x, p.z - previous.z) * 60 < 1.9);
+      assert.ok(Math.max(Math.abs(p.x - 12.5), Math.abs(p.z - 4.5)) > 0.78);
+      previous = p;
+    }
+    assert.equal(previous.seat, 1);
+    assert.ok(s.draw(game, game.accumulator).accepted);
+  }
 });
