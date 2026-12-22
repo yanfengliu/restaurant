@@ -203,26 +203,49 @@ export function approachSeat(u, step, time, reset) {
     u.exitSide ??= Math.sign(sx * dx + sz * dz) || side;
     side = u.exitSide;
   }
-  const approach = coming || (waiting && u.arriving && time < 0.78);
+  const approach = coming || (waiting && u.arriving && time < 1.46);
   const squeeze = 1 - smooth(range, 0.39, 1.15);
-  const slide = departing ? smooth(time, 0.03, 0.37) : approach ? 1 - smooth(waiting ? time : 0, 0.235, 0.69) : 0;
-  const aisle = side * 0.492 * slide;
+  const phase = coming ? -range / 1.8 : time;
+  const lateralPhase = departing ? smooth(time, 0.165, 0.545)
+    : approach ? 1 - smooth(phase, 0.34, 0.79) : 0;
+  const aisle = side * 0.492 * lateralPhase;
   const yaw = Math.atan2(fx, fz);
-  const offset = chairInset + slide * 0.081;
-  const bend = 1 - smooth(range, 0.19, 0.8);
-  // Side arrivals follow the aisle until the turn. Rear arrivals arc
-  // laterally before reaching the rail. Preserve the street end of the path.
-  const lateral = x + (aisle - x) * squeeze;
-  const forward = z + offset * bend;
-  step.x = seat.x + sx * lateral + fx * forward + u.stride.offsetX * (1 - squeeze);
-  step.z = seat.z + sz * lateral + fz * forward + u.stride.offsetZ * (1 - squeeze);
-  const align = departing ? (1 - smooth(time, 0.12, 0.52)) : squeeze;
+  // Move the seat out of the way. Put both shins in front of its leading
+  // edge before dropping weight onto the cushion, then tuck both back in.
+  const pull = departing ? smooth(time, 0, 0.228) * (1 - smooth(time, 0.49, 0.89))
+    : approach ? smooth(phase, -0.17, 0.22) * (1 - smooth(phase, 1.035, 1.445)) : 0;
+  const stand = departing ? smooth(time, 0, 0.28) : approach ? 1 - smooth(phase, 0.73, 1.145) : 0;
+  const slide = 0.197 * pull;
+  const offset = chairInset + 0.324 * stand - slide;
+  const bend = 1 - smooth(range, 0.245, 0.925);
+  const lane = departing ? 1 - smooth(time, 0.455, 0.936) : squeeze;
+  // A route back out through the same gap must keep its lateral
+  // clearance until the body passes the rear stile, even at a slow turn.
+  const clear = departing && z < 0 ? 1 - smooth(time, 0.81, 1.123) : lane;
+  const lateral = x + (aisle - x) * clear;
+  const forward = departing ? z + (offset - z) * lane : z + offset * bend;
+  step.x = seat.x + sx * lateral + fx * forward + u.stride.offsetX * (1 - lane);
+  step.z = seat.z + sz * lateral + fz * forward + u.stride.offsetZ * (1 - lane);
+  const align = departing ? 1 - smooth(time, 0.33, 0.77) : squeeze;
   step.heading += angleGap(yaw, step.heading) * align;
-  const sitting = step.seated && (!approach || time >= 0.49);
-  if (!sitting) step.service.action = '';
+  const sitting = step.seated && (!approach || time >= 0.73);
+  if (!sitting || (approach && phase < 1.20)) step.service.action = '';
   step.seated = sitting;
-  step.tableDistance = 1 - chairInset;
-  if (waiting && approach) step.moving = time < 0.47;
+  step.tableDistance = 1 - chairInset + slide;
+  step.service.chairSlide = slide;
+  step.service.clearSeat = departing ? 1 - smooth(time, 0.31, 0.51)
+    : approach ? smooth(phase, 0.157, 0.43) * (1 - smooth(phase, 0.75, 1.0)) : 0;
+  if ((approach && phase > -0.46 && phase < 0.31) || (departing && time > 0.34 && time < 1)) {
+    const z = chairInset - slide - 0.19;
+    step.service.chairGrip = {
+      x: seat.x + fx * z + sx * side * 0.238,
+      z: seat.z + fz * z + sz * side * 0.238,
+      side: side > 0 ? 'L' : 'R',
+      weight: departing ? smooth(time, 0.34, 0.53) * (1 - smooth(time, 0.79, 0.976))
+        : smooth(phase, -0.46, -0.135) * (1 - smooth(phase, 0.07, 0.31)),
+    };
+  }
+  if (waiting && approach) step.moving = time < 0.73;
   return step;
 }
 

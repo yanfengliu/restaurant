@@ -554,6 +554,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     p.y -= groundAt(p.x, p.z);
     return p;
   }
+  const chairs = [];
+  let syncChairs;
   function syncService(reset) {
     hearth.update(game, objects, reset);
     const occupied = new Map();
@@ -563,7 +565,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if (u.plan.seat && (u.plan.seated || u.data.state === 'arriving' ||
         (u.data.timer < 1 && !u.data.toiletReached))) {
         const { fx, fz } = u.plan.seat;
-        occupied.set(u.data.seatId, Math.atan2(fx, fz));
+        occupied.set(u.data.seatId, { yaw: Math.atan2(fx, fz), owner: u });
       }
     }
     // Chairs can be built at any angle. Turn a reserved chair toward its
@@ -571,9 +573,11 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     for (const chair of objects.values()) {
       const data = chair.userData.data;
       if (data.type !== 'chair') continue;
-      const yaw = occupied.get(data.id) ?? angle(data.rotation);
+      const occupancy = occupied.get(data.id);
+      chair.userData.owner = occupancy?.owner;
+      const yaw = occupancy?.yaw ?? angle(data.rotation);
       if (Math.abs(Math.sin((chair.rotation.y - yaw) * 0.5)) > 0.0001) {
-        chair.rotation.y = yaw; furnishingsDirty = true;
+        chair.rotation.y = yaw; chair.userData.moved = true;
       }
     }
   }
@@ -593,6 +597,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       const placement = updateCharacterPlacement(group, {
         x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,
       });
+      u.chairSlide = service.chairSlide || 0;
       u.resetPlacement = false;
       updateCharacter(group, { dt, ...placement, moving: placement.moving && (moving || !u.isStaff), seated, tableDistance, paused, support: groundAt, service });
       if (!u.isStaff && u.data.wareId) serveBite(group);
@@ -601,6 +606,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         u.indicator.quaternion.copy(group.quaternion).invert().multiply(camera.quaternion);
       }
     }
+    let moved = false;
+    for (const seat of chairs) {
+      const data = seat.parent.userData;
+      const inset = chairInset - (data.owner?.chairSlide || 0);
+      if (seat.position.z !== inset || data.moved) {
+        seat.position.z = inset; data.moved = false;
+        moved = true;
+      }
+    }
+    if (moved) syncChairs();
   }
   function syncTableProps() {
     if(game?.supplies){for(const group of tableProps.values()){clearChildren(group);propsLayer.remove(group);}tableProps.clear();return;}
@@ -704,16 +719,24 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function refreshGeometry() {
     if (wallsDirty || furnishingsDirty || appliancesDirty) {
-      const walls = [], furnishings = [], appliances = [];
+      const walls = [], furnishings = [], appliances = [], upholstery = new Map();
       for (const model of objects.values()) {
         const type = model.userData.data.type;
         if (architectural(type) || type === 'clock' || type === 'painting') walls.push(model);
         else if (type === 'dishwasher') appliances.push(model);
+        else if (type === 'chair') {
+          const fabric = model.userData.data.color;
+          if (!upholstery.has(fabric)) upholstery.set(fabric, []);
+          upholstery.get(fabric).push(model.children[0]);
+        }
         else furnishings.push(model);
       }
       const skipContents = node => node.userData.supply;
       if (wallsDirty) batches.replace('architecture', walls, skipContents);
       if (furnishingsDirty) {
+        chairs.length = 0;
+        for (const items of upholstery.values()) chairs.push(...items);
+        syncChairs = batches.repeat('seating', upholstery);
         contactField(occlusion.image, game.objects, objects);
         occlusion.needsUpdate = true;
         batches.replace('furnishings', furnishings, skipContents);
@@ -1050,7 +1073,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     needsRender = false;
     dt = Math.min(dt, 0.1);
     if (game) animateService(dt * game.speed);
-    contacts.draw(actors, groundAt);
+    contacts.draw(actors, groundAt, chairs);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();

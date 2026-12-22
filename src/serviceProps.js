@@ -246,8 +246,8 @@ export function ambientContacts(scene) {
       if (model.parent?.userData.data?.type === 'table') rest.push(model.getWorldPosition(new THREE.Vector3()));
     }
   }
-  function draw(actors, ground) {
-    resize(actors.length * 3 + rest.length);
+  function draw(actors, ground, chairs) {
+    resize(actors.length * 3 + rest.length + chairs.length * 5);
     layer.count = 0;
     for (const group of actors) {
       const { feet, motion } = group.userData;
@@ -260,6 +260,13 @@ export function ambientContacts(scene) {
         const support = ground(x, z);
         const height = Math.max(0, m[13] - 0.097 - support);
         mark(x, support, z, 0.145 + height * 0.4, 0.219 + height * 0.4, 0.62 / (1 + 17 * height), yaw);
+      }
+    }
+    for (const chair of chairs) {
+      const m = chair.matrixWorld.elements;
+      mark(m[12], m[13], m[14], 0.425, 0.43, 0.34);
+      for (const x of [-0.217, 0.217]) for (const z of [-0.246, 0.185]) {
+        mark(m[12] + x * m[0] + z * m[8], m[13], m[14] + x * m[2] + z * m[10], 0.081, 0.08, 0.58);
       }
     }
     for (const p of rest) mark(p.x, p.y - 0.002, p.z, 0.205, 0.205, 0.62);

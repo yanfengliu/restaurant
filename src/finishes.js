@@ -1,4 +1,3 @@
-import { chairInset } from './serviceMotion.js';
 
 // Small original repeatable surface studies. No image downloads or use of
 // the restaurant's simulation random stream.
@@ -152,11 +151,8 @@ export function contactField(canvas, objects, models) {
         shade(0, 0, 0.58, 0.58, 0.54, 0.47);
         shade(0, 0, 0.32, 0.32, 1.85, 0.18);
         break;
-      case 'chair':
-        ctx.translate(0, chairInset);
-        shade(0, -0.03, 0.39, 0.4, 0.65, 0.38);
-        for (const x of [-0.217, 0.217]) for (const z of [-0.246, 0.185]) shade(x, z, 0.04, 0.04, 1.8, 0.115);
-        break;
+      // Sliding pieces use a live contact footprint under each leg.
+      case 'chair': break;
       case 'plant': case 'lamp': case 'toilet': case 'bin':
         shade(0, 0, 0.32, 0.32, 2.2, 0.43); break;
       case 'clock': case 'painting': case 'cuttingboard': case 'fryer': case 'door': break;

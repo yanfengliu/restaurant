@@ -65,3 +65,43 @@ test('static layers respect cutaways, stock exclusion, texture coordinates and o
   assert.equal(scene.children.length, 0);
   assert.equal(sourceReleases, 0);
 });
+
+
+test('a moving chair updates its instances and hit surface without rebaking upholstery', () => {
+  const scene = new THREE.Scene(), batches = staticGeometry(scene);
+  const material = new THREE.MeshStandardMaterial({ color: '#f0eeef' });
+  const geometry = new THREE.BoxGeometry(0.48, 0.06, 0.41);
+  const parents = [new THREE.Group(), new THREE.Group()];
+  const sources = parents.map((parent, index) => {
+    parent.rotation.y = -Math.PI / 2 + Math.PI * index;
+    parent.position.set(10.5 + 2 * index, 0.1, 10.5);
+    const cushion = new THREE.Mesh(geometry, material);
+    cushion.position.set(0, 0.444, 0.128);
+    parent.add(cushion);
+    return cushion;
+  });
+  const reposition = batches.repeat('seats', new Map([['cloth', sources]]));
+  const instance = scene.getObjectByName('seats').children[0];
+  assert.equal(instance.count, 2);
+  let released = 0;
+  instance.addEventListener('dispose', () => released++);
+  for (const pull of [0, 0.197, 0.095, 0]) {
+    sources[0].position.z = 0.128 - pull;
+    parents[1].rotation.y += 0.27;
+    reposition();
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < sources.length; i++) {
+      instance.getMatrixAt(i, matrix);
+      const actual = sources[i].getWorldPosition(new THREE.Vector3());
+      assert.ok(actual.distanceTo(new THREE.Vector3().setFromMatrixPosition(matrix)) < 1e-5);
+      const ray = new THREE.Raycaster(actual.clone().add(new THREE.Vector3(0, 2, 0)), new THREE.Vector3(0, -1, 0));
+      const expected = ray.intersectObject(sources[i])[0], hit = ray.intersectObject(instance)[0];
+      assert.ok(hit.point.distanceTo(expected.point) < 1e-5);
+    }
+  }
+  assert.equal(released, 0);
+  batches.dispose();
+  assert.equal(released, 1);
+  geometry.dispose();
+  material.dispose();
+});

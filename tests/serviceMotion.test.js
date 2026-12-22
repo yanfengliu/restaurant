@@ -194,7 +194,7 @@ test('the opening diner rounds the chair rail, sits, clears the plate and leaves
       const move = updateCharacterPlacement(actor, { ...p, dt: 1 / 60, y: 0.1, reset: !i, interpolated: true });
       updateCharacter(actor, { ...p, ...move, support, dt: 1 / 60 });
       const lateral = actor.position.z - 10.5;
-      const rear = actor.position.x - (10.5 - chairInset);
+      const rear = actor.position.x - (10.5 - chairInset + (p.service.chairSlide || 0));
       // Rear stiles at +/-0.238, back rail at 0.18-0.24. Allow 16 cm
       // torso radius outside each stile while crossing the rail.
       if (rear > 0.17 && rear < 0.25) {
@@ -218,5 +218,48 @@ test('the opening diner rounds the chair rail, sits, clears the plate and leaves
       }
     }
     assert.ok(entered && withdrew && left);
+  } finally { u.disposeCharacter(); }
+});
+
+
+test('the second diner steps in front of the cushion before taking weight and sliding toward the table', () => {
+  const game = createGame();
+  tick(game, 20.25);
+  const guest = game.guests[1], actor = createCharacter(guest, false), u = actor.userData;
+  const position = u.mesh.geometry.attributes.position;
+  const point = new Vector3();
+  u.stride = {};
+  let last, drewChair = false, returned = false, lowest = Infinity;
+  try {
+    for (let i = 0; i <= 180; i++) {
+      if (i) tick(game, 1 / 60);
+      const now = game.elapsed + game.accumulator;
+      if (last !== game.elapsed) {
+        last = game.elapsed;
+        u.track = sampleRoute(u.track, guest, last);
+        u.plan = servicePlan(game, guest, id => game.objects.find(o => o.id === id));
+      }
+      sampleStride(u.track, game.accumulator, u.stride);
+      const p = choreograph(u, actor.rotation.y, now, game.accumulator, 1 / 60, !i);
+      const move = updateCharacterPlacement(actor, { ...p, dt: 1 / 60, y: 0.1, reset: !i, interpolated: true });
+      updateCharacter(actor, { ...p, ...move, support: () => 0.1, dt: 1 / 60 });
+      const slide = p.service.chairSlide || 0;
+      if (slide > 0.19 && !p.seated) drewChair = true;
+      if (drewChair && !slide && p.seated) returned = true;
+      if (now < 21.3 || i % 2) continue;
+      // Sample the posed triangle corners, not just the origin of the rig.
+      // Stay outside the timber beneath the upholstery, allowing up to
+      // 3 cm compression when the diner finally takes their seat.
+      for (let j = 0; j < position.count; j++) {
+        point.fromBufferAttribute(position, j);
+        u.mesh.applyBoneTransform(j, point).applyMatrix4(u.mesh.matrixWorld);
+        const front = point.x - (12.5 + chairInset - slide), side = point.z - 10.5;
+        if (Math.abs(side) > 0.219 || front < -0.219 || front > 0.16 || point.y < 0.34) continue;
+        assert.ok(point.y > 0.54, 'clears the frame at ' + now);
+        if (now > 23 && front < 0.07) lowest = Math.min(lowest, point.y - 0.1);
+      }
+    }
+    assert.ok(drewChair && returned);
+    assert.ok(Math.abs(lowest - 0.473) < 0.015, 'rear thigh rests on cushion');
   } finally { u.disposeCharacter(); }
 });

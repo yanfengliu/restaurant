@@ -218,8 +218,8 @@ function serviceArms(group, heading, forward, distance, service) {
     let angle = 0;
     if (service) {
       const restTime = Math.sin(2.3 * clock + u.seed);
-      palmLeft.set(-0.19 - 0.016 * restTime, 0.869, edge + 0.018);
-      palmRight.set(0.20, 0.87 + 0.007 * (1 + wave), edge + 0.018 * restTime);
+      palmLeft.set(-0.19 - 0.016 * restTime, 0.894, edge + 0.018);
+      palmRight.set(0.20, 0.89 + 0.007 * (1 + wave), edge + 0.018 * restTime);
       const interval = service.meal?.interval || 3.65;
       const phase = (progress % interval) / interval;
       if (active === 'sandwich' && service.meal) {
@@ -229,7 +229,7 @@ function serviceArms(group, heading, forward, distance, service) {
         const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
         group.worldToLocal(mouth);
         const width = portion === 1 ? 0.065 : 0.096;
-        const end = mouth.add(new THREE.Vector3(0, -0.042, portion === 3 ? 0.078 : portion === 2 ? 0.064 : 0.049));
+        const end = mouth.add(new THREE.Vector3(0, -0.019, portion === 3 ? 0.078 : portion === 2 ? 0.064 : 0.049));
         const center = new THREE.Vector3(0, 0.925, distance - 0.27).lerp(end, lift);
         center.y += 0.041 * Math.sin(lift * Math.PI);
         const grasp = center.clone();
@@ -263,9 +263,18 @@ function serviceArms(group, heading, forward, distance, service) {
         angle = weight;
       }
     }
+    const tuck = Math.max(smooth(service?.chairSlide || 0, 0, 0.116), 1 - smooth(m.seated, 0.82, 0.998));
+    palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
+    palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
     const twoHands = active === 'menu' || active === 'sandwich';
     reach(group, 'L', m.seated, palmLeft, down.clone().lerp(right, twoHands ? angle : 0).normalize(), forward);
     reach(group, 'R', m.seated, palmRight, down.clone().lerp(left, angle).normalize(), forward);
+  }
+  if (service?.chairGrip) {
+    const grip = service.chairGrip;
+    const target = group.worldToLocal(new THREE.Vector3(grip.x, group.position.y + 0.968, grip.z));
+    const amount = grip.weight * (1 - smooth(Math.hypot(target.x, target.z), 0.48, 0.678));
+    reach(group, grip.side, amount, target, down, grip.side === 'L' ? right : left);
   }
   if (m.seated < 0.01 && weight > 0.001) {
     const stir = 5.3 * clock + 0.38 * Math.sin(4 * clock);
@@ -451,7 +460,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
-  bones.root.position.y -= (0.2275 + 0.023 * act) * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
+  bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
   bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.137 * reachForward + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
@@ -532,6 +541,12 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     }
     const seatedTarget = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.40));
     seatedTarget.y = support(seatedTarget.x, seatedTarget.z) + ankleHeight;
+    if (service?.clearSeat) {
+      // The last travelling heel cannot stay planted behind a cushion
+      // during the sidestep. Bring it through before flexing the knees.
+      const lag = restTarget.clone().sub(target).dot(forward);
+      if (lag > 0.028) target.addScaledVector(forward, (lag - 0.028) * service.clearSeat);
+    }
     target.lerp(seatedTarget, motion.seated);
     foot.target = target.clone();
     solveLimb(bones[`thigh${side}`], bones[`shin${side}`], bones[`foot${side}`], target, forward);

@@ -24,12 +24,15 @@ export function staticGeometry(scene) {
   function clear(name) {
     const previous = layers.get(name);
     if (!previous) return;
-    for (const mesh of previous.children) mesh.geometry.dispose();
+    for (const mesh of previous.children) {
+      mesh.geometry.dispose();
+      if (mesh.isInstancedMesh) mesh.dispose();
+    }
     previous.removeFromParent();
     layers.delete(name);
   }
 
-  function replace(name, roots, exclude) {
+  function gather(roots, exclude) {
     const buckets = new Map();
     function collect(node) {
       if (!node.visible || exclude?.(node)) return;
@@ -52,13 +55,57 @@ export function staticGeometry(scene) {
       root.updateWorldMatrix(true, true);
       collect(root);
     }
-    const layer = new THREE.Group();
+    return Array.from(buckets.values(), combine);
+  }
+
+  function install(name, layer) {
     layer.name = name;
-    for (const bucket of buckets.values()) layer.add(combine(bucket));
     clear(name);
     layers.set(name, layer);
     scene.add(layer);
     return layer;
+  }
+
+  function replace(name, roots, exclude) {
+    const layer = new THREE.Group();
+    for (const mesh of gather(roots, exclude)) layer.add(mesh);
+    return install(name, layer);
+  }
+
+  // Many pieces of furniture share an identical build but can move relative
+  // to their tiles. Keep one copy of each finish and change only transforms.
+  // The authoritative source groups continue to serve raycasts and previews.
+  function repeat(name, variants) {
+    const layer = new THREE.Group(), sets = [];
+    for (const roots of variants.values()) {
+      if (!roots.length) continue;
+      const meshes = gather([roots[0]]), origin = roots[0].matrixWorld.clone().invert();
+      const draws = meshes.map(mesh => {
+        mesh.geometry.applyMatrix4(origin);
+        const draw = new THREE.InstancedMesh(mesh.geometry, mesh.material, roots.length);
+        draw.castShadow = mesh.castShadow; draw.receiveShadow = mesh.receiveShadow;
+        draw.renderOrder = mesh.renderOrder;
+        draw.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        layer.add(draw);
+        return draw;
+      });
+      sets.push({ draws, roots });
+    }
+    function sync() {
+      for (const { draws, roots } of sets) {
+        roots.forEach((item, index) => {
+          item.updateWorldMatrix(true, false);
+          for (const draw of draws) draw.setMatrixAt(index, item.matrixWorld);
+        });
+        for (const draw of draws) {
+          draw.instanceMatrix.needsUpdate = true;
+          draw.computeBoundingSphere();
+        }
+      }
+    }
+    install(name, layer);
+    sync();
+    return sync;
   }
 
   function dispose() {
@@ -66,7 +113,7 @@ export function staticGeometry(scene) {
     for (const material of surfaces.values()) material.dispose();
     surfaces.clear();
   }
-  return { replace, clear, dispose };
+  return { replace, repeat, clear, dispose };
 }
 
 function combine({ paint, sources, vertices, indices }) {
