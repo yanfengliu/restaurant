@@ -194,7 +194,7 @@ const freeStorage = (game, object) => ITEMS[object.type].capacity - usedStorage(
 function layout(game) {
   const cached = accessCache.get(game);
   if (cached) return cached;
-  const region = new Int16Array(CELLS), queue = new Uint16Array(CELLS);
+  const region = new Int16Array(CELLS), queue = new Uint16Array(CELLS), deadEnds = new Uint8Array(CELLS);
   for (const object of game.objects) if (ITEMS[object.type].solid) region[cell(object)] = -1;
   let component = 0;
   for (let start = 0; start < CELLS; start++) {
@@ -202,13 +202,20 @@ function layout(game) {
     region[start] = ++component;
     queue[0] = start;
     let length = 1;
-    for (let i = 0; i < length; i++) for (const next of neighbors[queue[i]]) {
-      if (region[next]) continue;
-      region[next] = component;
-      queue[length++] = next;
+    for (let i = 0; i < length; i++) {
+      const here = queue[i];
+      let exits = 0;
+      for (const next of neighbors[here]) {
+        if (region[next] < 0) continue;
+        exits++;
+        if (region[next]) continue;
+        region[next] = component;
+        queue[length++] = next;
+      }
+      if (exits === 1) deadEnds[here] = 1;
     }
   }
-  const result = { region, washRoutes: new Map() };
+  const result = { region, deadEnds, washRoutes: new Map() };
   accessCache.set(game, result);
   return result;
 }
@@ -692,7 +699,9 @@ function move(game, actor, seconds, tilesPerSecond = 1.8) {
 // at an empty spot before moving anyone. No idle job or route needs saving.
 function clearAisles(game, seconds) {
   if (!game.staff.some((member) => member.task === 'idle')) return;
-  const { region } = layout(game), busy = new Uint8Array(CELLS), needed = new Uint8Array(CELLS);
+  // A worker parked at a blind counter cannot step aside when the next
+  // person comes in through the only exit. Prefer open waiting spots.
+  const { region, deadEnds } = layout(game), busy = new Uint8Array(CELLS), needed = deadEnds.slice();
   for (const actor of [...game.staff, ...game.guests]) {
     if (actor.task === 'idle') continue;
     busy[cell(actor)] = 1;
@@ -702,7 +711,8 @@ function clearAisles(game, seconds) {
   for (const member of game.staff) {
     if (member.task !== 'idle') continue;
     const here = cell(member);
-    if (busy[here] || needed[here] || standing.has(here)) displaced.push(member);
+    // Reserve each displaced worker's tile until their own turn to move.
+    if (busy[here] || needed[here] || standing.has(here)) { displaced.push(member); busy[here]++; }
     else standing.set(here, member);
   }
   function makeRoom(member, avoidRoute) {
@@ -726,7 +736,10 @@ function clearAisles(game, seconds) {
     }
     return false;
   }
-  for (const worker of displaced) if (!makeRoom(worker, true)) makeRoom(worker, false);
+  for (const worker of displaced) {
+    busy[cell(worker)]--;
+    if (!makeRoom(worker, true)) makeRoom(worker, false);
+  }
   for (const [end, member] of standing) {
     const { x, z } = point(end);
     if (x !== member.x || z !== member.z) {
@@ -955,6 +968,18 @@ function assignJob(game, member) {
   let routes;
   const offer = (group, age, data, target, reserve, clearsPass = false) => {
     if (member.priorities[group] === 'off' || (target?.type !== 'table' && !reachable(game, member, target))) return;
+    // Work can appear after a nearby teammate's turn. A closer idle worker
+    // in the same region can use the same free approaches on their next
+    // update. Keep ties in roster order. Cleaning covers the whole room.
+    if (group !== 'cleaning') {
+      const distance = Math.abs(member.x - target.x) + Math.abs(member.z - target.z);
+      if (distance > 1 && game.staff.some((other) => {
+        if (other === member || other.task !== 'idle' || other.priorities[group] === 'off') return false;
+        if (Math.abs(other.x - target.x) + Math.abs(other.z - target.z) >= distance) return false;
+        const { region } = layout(game);
+        return region[cell(other)] === region[cell(member)];
+      })) return;
+    }
     routes ??= routesFrom(game, member);
     const spot = routes.approach(target, true, data.wareId);
     if (spot) jobs.push({ group, age, data, spot, reserve, clearsPass });
