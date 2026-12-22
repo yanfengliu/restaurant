@@ -219,6 +219,35 @@ function reachable(game, actor, object) {
   return region[origin] > 0 && neighbors[cell(object)].some((next) => region[next] === region[origin]);
 }
 
+// Keep the usual service aisle if one reaches the table. With chairs on all
+// four sides, a busser can stand beside a chair and reach over the corner.
+function collectionCorners(game, target, area) {
+  if (target.type !== 'table') return null;
+  const { region } = layout(game);
+  if (neighbors[cell(target)].some((side) => region[side] === area)) return null;
+  const corners = new Set();
+  for (const { table, chair } of seats(game)) if (table.id === target.id) {
+    for (const side of neighbors[cell(chair)]) {
+      const { x, z } = point(side);
+      if (region[side] === area && Math.abs(x - table.x) === 1 && Math.abs(z - table.z) === 1) corners.add(side);
+    }
+  }
+  return [...corners];
+}
+
+function finishedSeat(game, table, wareId) {
+  const ware = wareById(game, wareId);
+  if (!ware) return null;
+  const diner = game.guests.find((guest) => guest.tableId === table.id && guest.bill > 0 &&
+    ['leaving', 'toilet'].includes(guest.state) && !guest.toiletReached && game.elapsed - guest.timer === ware.dirtySince);
+  if (diner) return objectById(game, diner.seatId);
+  // A late pickup or a reload can outlive the diner. An unoccupied place
+  // can still identify the dish if every other chair is in use.
+  const vacant = seats(game).filter(({ table: owner, chair }) => owner.id === table.id &&
+    !game.guests.some((guest) => guest.seatId === chair.id && !['leaving', 'toilet'].includes(guest.state)));
+  return vacant.length === 1 ? vacant[0].chair : null;
+}
+
 function hasEquipment(game, recipe, actor = ENTRY) {
   return recipe.equipment.every((type) => game.objects.some((object) => capability(object, type) && reachable(game, actor, object)));
 }
@@ -282,6 +311,15 @@ function batchSupply(game, menu = availableMenu(game)) {
 
 function supplyWarnings(game, menu = availableMenu(game)) {
   const shortages = { tableware: [], ingredients: [] };
+  const stranded = game.supplies.ware.some((unit) => {
+    if (unit.state !== 'dirty' || unit.assigneeId) return false;
+    const target = objectById(game, unit.locationId);
+    return !game.staff.some((member) => member.priorities.dishwashing !== 'off' &&
+      (reachable(game, member, target) || collectionCorners(game, target, layout(game).region[cell(member)])?.length) &&
+      game.objects.some((item) => ['sink', 'dishwasher'].includes(item.type) && reachable(game, member, item)) &&
+      game.objects.some((item) => item.type === 'counter' && reachable(game, member, item)));
+  });
+  if (stranded) shortages.tableware.push('Dirty dishes are blocking service. Enable dishwashing and clear a route to the dish, a sink or dishwasher, and a cabinet.');
   if (game.supplies.ware.some((unit) => unit.state === 'rackDirty')) {
     const { types, count } = batchSupply(game, menu);
     const needed = ITEMS.dishwasher.washCapacity - count;
@@ -577,22 +615,28 @@ function routesFrom(game, actor) {
     if (!Number.isInteger(actor.x) || !Number.isInteger(actor.z)) result.push(point(origin));
     return result.reverse();
   }
-  function approach(target, freeOnly = false) {
+  function approach(target, freeOnly = false, wareId) {
     const table = target.tableId && objectById(game, target.tableId);
+    const corners = collectionCorners(game, target, region[origin]);
+    const seat = corners && finishedSeat(game, target, wareId);
     let best = null;
-    for (const side of neighbors[cell(target)]) {
+    for (const side of corners ?? neighbors[cell(target)]) {
       if (region[side] < 0 || (freeOnly && reserved[side])) continue;
+      // A seated diner can step off a solid chair into two separate rooms.
+      // Only use a washroom they can subsequently leave for the street.
+      if (target.type === 'toilet' && region[side] !== region[cell(ENTRY)]) continue;
       const { costs } = tree ??= routeTree(region, origin, delay);
       if (costs[side] === 65535) continue;
       // Reach around the shoulder rather than serving through a diner's back.
       const behind = table && side === 2 * cell(target) - cell(table);
-      const cost = costs[side] + (reserved[side] ? 1000 : 0) + (behind ? 100 : 0);
+      const across = seat && !neighbors[cell(seat)].includes(side);
+      const cost = costs[side] + (reserved[side] ? 1000 : 0) + (behind || across ? 100 : 0);
       if (!best || cost < best.cost) best = { side, cost };
     }
     return best;
   }
-  function adjacent(target) {
-    const spot = approach(target);
+  function adjacent(target, wareId) {
+    const spot = approach(target, false, wareId);
     return spot && path(spot.side);
   }
   function toChair(chair) {
@@ -778,7 +822,9 @@ function updateGuests(game, seconds) {
         guest.path = routesFrom(game, guest).path(cell(ENTRY)) ?? [];
         guest.exitBlocked = !sameTile(guest, ENTRY) && !guest.path.length;
       }
-      if ((!guest.exitBlocked && move(game, guest, seconds)) || guest.timer > 90) {
+      // A blocked route cannot settle a bill. Keep the original guest and
+      // their payment pending until the player restores a way out.
+      if ((!guest.exitBlocked && move(game, guest, seconds)) || (!guest.bill && guest.timer > 90)) {
         if (guest.bill > 0 && !guest.failed) {
           game.cash += guest.bill; game.stats.revenue += guest.bill; game.daily.revenue += guest.bill;
           game.stats.served++; game.daily.served++;
@@ -832,7 +878,8 @@ function taskTarget(game, member) {
 function replanStaff(game, member) {
   if (member.task === 'idle') return;
   const target = taskTarget(game, member);
-  const path = reachable(game, member, target) ? routesFrom(game, member).adjacent(target) : null;
+  const path = target?.type === 'table' || reachable(game, member, target)
+    ? routesFrom(game, member).adjacent(target, member.wareId) : null;
   member.path = path ?? [];
   if (!path) { member.blocked = true; member.blockedReason = 'The current task target is inaccessible.'; }
   else { delete member.blocked; delete member.blockedReason; }
@@ -874,7 +921,8 @@ function washPlan(game, member, location) {
     const costs = washRoutes.get(index);
     function distanceTo(object) {
       let best = Infinity;
-      for (const side of neighbors[cell(object)]) if (region[side] === area) best = Math.min(best, costs[side]);
+      for (const side of collectionCorners(game, object, area) ?? neighbors[cell(object)])
+        if (region[side] === area) best = Math.min(best, costs[side]);
       return best;
     }
     const inbound = distanceTo(location);
@@ -888,14 +936,18 @@ function washPlan(game, member, location) {
   return selected;
 }
 
+function dirtyPass(game, stationId) {
+  return game.supplies.ware.some((unit) => unit.state === 'dirty' && unit.locationId === stationId);
+}
+
 function assignJob(game, member) {
   const jobs = [];
   let routes;
-  const offer = (group, age, data, target, reserve) => {
-    if (member.priorities[group] === 'off' || !reachable(game, member, target)) return;
+  const offer = (group, age, data, target, reserve, clearsPass = false) => {
+    if (member.priorities[group] === 'off' || (target?.type !== 'table' && !reachable(game, member, target))) return;
     routes ??= routesFrom(game, member);
-    const spot = routes.approach(target, true);
-    if (spot) jobs.push({ group, age, data, spot, reserve });
+    const spot = routes.approach(target, true, data.wareId);
+    if (spot) jobs.push({ group, age, data, spot, reserve, clearsPass });
   };
   if (member.priorities.cooking !== 'off') for (const order of game.orders) {
     if (!['queued', 'cooking'].includes(order.state) || order.staffId) continue;
@@ -906,6 +958,9 @@ function assignJob(game, member) {
     if (order.funding === 'legacy-pending' && game.cash < order.legacyDebit) continue;
     for (const station of game.objects.filter((object) => order.sourceId ? object.id === order.sourceId : capability(object, recipe.primary))) {
       if (game.staff.some((other) => other.task === 'cooking' && other.taskTarget === station.id)) continue;
+      // A canceled meal can leave its dish on the pass. Finish an existing
+      // order if the cook changed, but keep fresh orders off that worktop.
+      if (!order.sourceId && dirtyPass(game, station.id)) continue;
       if (game.orders.some((ready) => ready.sourceId === station.id && ready.state === 'ready' && wareById(game, ready.wareId)?.state === 'order')) continue;
       offer('cooking', order.createdAt, { task: 'cooking', orderId: order.id, taskTarget: station.id }, station, () => { order.staffId = member.id; });
     }
@@ -932,7 +987,9 @@ function assignJob(game, member) {
     if (!plan) continue;
     const { appliance, cabinet } = plan;
     const task = appliance.type === 'dishwasher' ? { task: 'machine-collect', dishwasherId: appliance.id } : { task: 'dish-collect', sinkId: appliance.id };
-    offer('dishwashing', ware.dirtySince, { ...task, wareId: ware.id, taskTarget: location.id }, location, () => { ware.assigneeId = member.id; ware.returnStorageId = cabinet.id; });
+    offer('dishwashing', ware.dirtySince, { ...task, wareId: ware.id, taskTarget: location.id }, location, () => {
+      ware.assigneeId = member.id; ware.returnStorageId = cabinet.id;
+    }, location.type !== 'table');
   }
   if (member.priorities.cleaning !== 'off' && game.cleaningDueSince !== null && !game.staff.some((other) => other.task === 'cleaning' && !other.blocked)) {
     const takeOver = () => {
@@ -942,7 +999,11 @@ function assignJob(game, member) {
       offer('cleaning', game.cleaningDueSince, { task: 'cleaning', taskTarget: target.id }, target, takeOver);
   }
   const rank = { high: 3, normal: 2, low: 1, off: 0 };
-  jobs.sort((a, b) => rank[member.priorities[b.group]] - rank[member.priorities[a.group]] || a.age - b.age || TASK_GROUPS.indexOf(a.group) - TASK_GROUPS.indexOf(b.group) || a.spot.cost - b.spot.cost);
+  // Respect the employee's priorities first. Within a priority, clear a
+  // stopped cooking station before working down the usual oldest-first list.
+  jobs.sort((a, b) => rank[member.priorities[b.group]] - rank[member.priorities[a.group]] ||
+    Number(b.clearsPass) - Number(a.clearsPass) || a.age - b.age ||
+    TASK_GROUPS.indexOf(a.group) - TASK_GROUPS.indexOf(b.group) || a.spot.cost - b.spot.cost);
   const job = jobs[0];
   if (job) { Object.assign(member, job.data, { path: routes.path(job.spot.side), timer: 0 }); job.reserve?.(); }
 }
@@ -986,6 +1047,8 @@ function updateStaff(game, seconds) {
       const order = game.orders.find((order) => order.id === member.orderId), recipe = order && recipeById(order.recipeId);
       if (!order) { resetStaff(member); continue; }
       if (order.state === 'queued') {
+        // A server can return a canceled dish while the cook is walking.
+        if (dirtyPass(game, member.taskTarget)) { releaseAssignment(game, member); continue; }
         if (order.funding === 'legacy-pending') {
           if (game.cash < order.legacyDebit) { releaseAssignment(game, member); continue; }
           spend(game, order.legacyDebit); delete order.legacyDebit; order.funding = 'legacy-paid';
@@ -1273,6 +1336,7 @@ export function getStats(game) {
   if (game.cash < 250) warnings.push('Cash is running low. Review menu prices and staffing costs.');
   if (recipeStatus.some((status) => status.enabled && status.canOrder && !status.canPrepare)) warnings.push('An enabled dish needs ingredients or clean tableware before cooking can start.');
   if (game.staff.some((member) => member.blocked)) warnings.push('An employee task is blocked. Clear access to the highlighted station.');
+  if (game.guests.some((guest) => guest.exitBlocked && guest.bill > 0)) warnings.push('A guest cannot leave. Clear a route to the street to collect payment.');
   warnings.push(...supplyWarnings(game, recipes).warnings);
   const values = goalValues(game);
   return { ...game.stats, cash: game.cash, day: game.day, time: game.time, guests: game.guests.length, seats: seatCount,
@@ -1537,7 +1601,9 @@ function validateV2Save(game) {
       if (member.blocked !== true || member.path.length || typeof member.blockedReason !== 'string' || reachable(game, member, target)) fail('a blocked employee task must have an actually unreachable target');
     } else {
       const end = member.path.at(-1) ?? member;
-      if (Math.abs(end.x - target.x) + Math.abs(end.z - target.z) > 1.00001) fail('an employee path does not reach its task target');
+      const corner = target.type === 'table' && ['dish-collect', 'machine-collect'].includes(member.task) && inside(end.x, end.z) &&
+        collectionCorners(game, target, layout(game).region[cell(member)])?.includes(cell(end));
+      if (Math.abs(end.x - target.x) + Math.abs(end.z - target.z) > 1.00001 && !corner) fail('an employee path does not reach its task target');
     }
     if (member.task === 'taking-order' && guest?.state !== 'waiting') fail('an employee taking an order needs a waiting guest');
     if (member.task === 'cooking' && (!order || !['queued', 'cooking'].includes(order.state) || order.staffId !== member.id || !capability(target, recipeById(order.recipeId).primary) || order.state === 'cooking' && order.sourceId !== target.id)) fail('a cooking employee requires a reciprocal order and compatible station');

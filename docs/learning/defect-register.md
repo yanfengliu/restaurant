@@ -54,3 +54,12 @@ The recovery tests in tests/logistics.test.js restore an open rack through a fif
 The ordinary serving pose put Jordan's head into the raised machine at 53.47 and 129.70 seconds in the opening service. A shorter step cleared the head, but a rotating plate still brushed the hood by 6 mm and the stroke started before the arm was clear.
 
 The rack now receives the plate near its front edge. The porter remains more upright and holds the rim during the turn. The hood rises 505 mm and waits for the forearm. The regression in tests/kitchen.test.js compares the skinned vertices and dish envelope against the moving hood at 60 Hz during the last load. It also checks that the plate settles within a centimetre of the assigned slot. Other machine orientations, approach paths and dish sizes can still have tighter clearances.
+
+
+## 2026-12-22 — Table clearance, trapped diners and canceled tickets
+
+Four solid chairs could surround a served table with no free cardinal tile for dish collection. In a connected layout the first plate then stayed on the table through 960 s. A busser can now stand at a reachable corner beside a chair, preferring the diner's side when known. A disconnected wash area triggers a warning. Across four comparable four-chair runs the number of paid meals rose from 31 to 169.
+
+A plant at (13,14) could trap a departing diner in the washroom. After 90 s the old timeout removed the diner and paid their bill. Washroom routing now checks for a way back out and a blocked tab remains outstanding until its payer reaches the exit. A canceled ticket also allowed another meal to start on the dirty pass. Clearing a stopped station now wins ties within each worker's priority level. A canceled return can still meet a meal that is already underway.
+
+The regression cases are in tests/clearance.test.js. Six 5,400 s starter runs went from 74 fresh starts on dirty stations to none. The 64 normal 960 s samples kept a median of 54 paid meals, with total paid down from 3,441 to 3,435. Four crowded runs went from 207 to 202. These are behavior and recovery improvements with a small throughput cost in some schedules.
