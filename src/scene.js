@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from './finishes.js';
+import { neighborhood } from './neighborhood.js';
 import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
@@ -205,40 +206,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
 
   const releaseSky = daylight(scene, renderer, lightProfile);
 
-  const world = new THREE.Group();
-  const grass = painted('herb-lawn', 512, lawn, { roughness: 1 });
-  for (const [size, level] of [[132, -0.19], [24, -0.054]]) {
-    const meadow = box(world, size, 0.18, size, grass, 12, level, 12);
-    const uv = meadow.geometry.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * size / 6, uv.getY(i) * size / 6);
-    meadow.castShadow = false;
-  }
-  box(world, 30, 0.16, 2, material('#b9b6a6'), 12, -0.015, -1);
-  box(world, 34, 0.1, 5.5, material('#666f6b'), 12, -0.08, -4.75);
-  box(world, 32, 0.015, 0.1, palette.cream, 12, -0.019, -2.5);
-  for (let i = -3; i < 30; i += 3) box(world, 1.35, 0.015, 0.11, palette.cream, i, -0.019, -5.1);
-  for (let i = -2; i < 28; i++) box(world, 0.015, 0.012, 1.92, material('#aaa99c'), i, 0.071, -1);
-  box(world, 1.7, 0.05, 5, material('#b9b6a6'), 11.5, 0.015, 2.5);
-  // A quiet street frames the plot without hiding the dining room.
-  function tree(x, z, seed, level = -0.1) {
-    const root = garden.tree(new THREE.Group(), seed);
-    root.position.set(x, level, z);
-    world.add(root);
-  }
-  for (const [x, z, seed] of [[-2.65, 1.5, 12], [-2.71, 6.3, 8], [-2.55, 12.8, 7],
-    [-2.7, 19.4, 2], [-2.81, 24, 18], [26.54, 2, 14], [26.55, 8, 19], [26.88, 16, 6],
-    [26.44, 21, 8], [6.54, 26.71, 5], [15.51, 26.6, 21]]) tree(x, z, seed);
-  for (const [x, seed] of [[2.45, 5], [8.28, 7], [15.27, 12], [21.68, 9]]) tree(x, -1.14, seed, 0.065);
-  function car(x,z,color) {
-    const carGroup = new THREE.Group(); carGroup.position.set(x,0,z);
-    box(carGroup, 2.3, 0.45, 1.05, material(color), 0, 0.46, 0); box(carGroup, 1.26, 0.4, 0.94, material(color), -0.06, 0.86, 0);
-    box(carGroup, 1.06, 0.26, 0.96, material('#728b8d'), -0.06, 0.93, 0);
-    for (const px of [-0.75,0.75]) for (const pz of [-0.52,0.52]) { const tire = cyl(carGroup,0.21,0.1,palette.black,px,0.26,pz,12); tire.rotation.x = Math.PI/2; }
-    for (const pz of [-0.32,0.32]) box(carGroup,0.04,0.12,0.18,palette.cream,1.16,0.5,pz);
-    world.add(carGroup); return carGroup;
-  }
-  car(3,-3.6,'#bc735d'); car(24,-6.1,'#c4c6b2');
-  batches.replace('street', [world]);
+  neighborhood(tools, garden, batches.replace);
+  let property;
   const ownership = new THREE.Group();
   const cursor = box(scene, 1.01, 0.025, 1.01, material('#d4c47f', { transparent:true, opacity:0.42, depthWrite:false }), 0,0.055,0); cursor.visible = false;
   const hoverOutline = new THREE.Box3Helper(new THREE.Box3(), '#ffedb0');
@@ -253,7 +222,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     const mat=material('#d0c895', { transparent:true, opacity:0.7 });
     for(let x=minX;x<maxX;x++) { box(ownership,0.58,0.025,0.025,mat,x+0.5,0.06,minZ); box(ownership,0.58,0.025,0.025,mat,x+0.5,0.06,maxZ); }
     for(let z=minZ;z<maxZ;z++) { box(ownership,0.025,0.025,0.58,mat,minX,0.06,z+0.5); box(ownership,0.025,0.025,0.58,mat,maxX,0.06,z+0.5); }
-    batches.replace('lot', [ownership]);
+    property = batches.replace('lot', [ownership]);
+    property.visible = Boolean(tool);
   }
   function clearChildren(group) {
     const owned = new Set();
@@ -1131,7 +1101,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if (replaced) frameRoom();
       if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },
-    setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
+    setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;if (property) property.visible=Boolean(tool);rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
     setRotation(value) { rotation=Number(value)||0;updateHoverVisual(); },
     setView(nextView) { view=['top','decor','hygiene'].includes(nextView)?nextView:'isometric';floorSignature='';syncFloors();updateCamera(); },
     setWallMode(nextMode){wallMode=['full','cutaway','low'].includes(nextMode)?nextMode:'full';updateCamera();updateHoverVisual();},

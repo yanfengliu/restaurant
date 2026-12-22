@@ -111,20 +111,34 @@ export function masonry(ctx, rand) {
 }
 
 export function lawn(ctx, rand) {
-  rect(ctx, '#819f67', 0, 0, 512, 512);
-  for (let i = 0; i < 230; i++) {
-    const x = 512 * rand(), y = 512 * rand(), r = 40 + rand() * 80;
+  rect(ctx, '#688d52', 0, 0, 512, 512);
+  // Mown grass has finer value variation than a uniformly cloudy field.
+  // Cross the texture seams with each patch, then draw the tips in batches.
+  for (let i = 0; i < 184; i++) {
+    const x = 512 * rand(), y = 512 * rand(), r = 11 + rand() * 58;
     for (const dx of [-512, 0, 512]) for (const dy of [-512, 0, 512]) {
       if (x + dx + r < 0 || x + dx - r > 512 || y + dy + r < 0 || y + dy - r > 512) continue;
       const color = ctx.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
-      color.addColorStop(0, i % 2 ? '#cfe17a29' : '#43755726');
-      color.addColorStop(1, i % 2 ? '#cfe17a00' : '#43755700');
+      const hue = i % 3 ? '#b1bd56' : '#346f46';
+      color.addColorStop(0, hue + '33');
+      color.addColorStop(1, hue + '00');
       rect(ctx, color, x + dx - r, y + dy - r, 2 * r, 2 * r);
     }
   }
-  for (let i = 0; i < 4600; i++) {
-    const x = 512 * rand(), y = 512 * rand();
-    rect(ctx, i % 3 ? '#47784813' : '#fff19721', x, y, 1 + rand() * 3, 2, 1);
+  for (const color of ['#143d2161', '#39673296', '#95b145c9', '#dbd36384', '#acd36295']) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.36;
+    ctx.beginPath();
+    for (let i = 0; i < 7100; i++) {
+      const x = rand() * 512, y = rand() * 512;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.46) * 3, y - 0.6 - 2.4 * rand());
+    }
+    ctx.stroke();
+  }
+  for (let i = 0; i < 174; i++) {
+    const x = rand() * 512, y = rand() * 512;
+    rect(ctx, i % 4 ? '#f2dc89b3' : '#fffbe6bd', x, y, 1.4, 1.6);
   }
 }
 

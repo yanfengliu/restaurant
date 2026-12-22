@@ -55,12 +55,15 @@ export function daylight(scene, renderer, profile = 'lunch') {
   else sun.position.set(-16, 18, -2);
   sun.target.position.set(12, 0, 12);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -16.8, right: 16.8, top: 16.8, bottom: -16.8, near: 1, far: 74 });
+  // The long dimension of this light-space box runs across the boulevard.
+  // Include the near sidewalk, otherwise the tree and bench shadows end
+  // halfway across the kerb when the camera orbits toward the front door.
+  sun.shadow.mapSize.set(3072, 1792);
+  Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 16, bottom: -15.5, near: 1, far: 74 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias = 0.0082;
   sun.shadow.bias = -0.000062;
-  sun.shadow.radius = 2.08;
+  sun.shadow.radius = 1.85;
   scene.add(sun, sun.target);
   const fill = new THREE.DirectionalLight('#d2ecff', 0.64);
   fill.position.set(1, 5, 8);
