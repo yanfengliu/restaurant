@@ -275,7 +275,9 @@ function paintWindow(element, html) {
 function deliveryStatus(delivery, cost, label) {
   const progress = Math.max(0, Math.min(1, delivery.progress));
   const status = delivery.status === 'idle' ? 'No delivery scheduled' : delivery.status === 'blocked' ? 'Delivery blocked' : delivery.status === 'due' ? 'Delivery due' : 'Next delivery';
-  return `<div class="delivery-status ${delivery.status === 'blocked' ? 'blocked' : ''}"><div class="delivery-summary"><span>${label || status}${delivery.nextDay ? ` · Day ${delivery.nextDay}` : ''}</span>${cost !== undefined ? `<strong>${money(cost)}</strong>` : `<small>${status}</small>`}</div><div class="delivery-track" role="progressbar" aria-label="${label || 'Delivery'} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${progress * 100}%"></i></div>${delivery.blockedReason ? `<p class="blocked-reason">${escapeHtml(delivery.blockedReason)}</p>` : ''}</div>`;
+  return `<div class="delivery-status ${delivery.status === 'blocked' ? 'blocked' : ''}"><div class="delivery-summary"><span>${label || status}${delivery.nextDay ? ` · Day ${delivery.nextDay}` : ''}</span>${cost !== undefined ? `<strong>${money(cost)}</strong>` : `<small>${status}</small>`}</div>${cost !== undefined && delivery.status !== 'idle' ?
+    `<div class="delivery-summary quote"><span>Estimate now</span><span>Full batch ${money(delivery.scheduledCost)}</span></div>` : ''}
+    <div class="delivery-track" role="progressbar" aria-label="${label || 'Delivery'} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${progress * 100}%"></i></div>${delivery.blockedReason ? `<p class="blocked-reason">${escapeHtml(delivery.blockedReason)}</p>` : ''}</div>`;
 }
 
 function dishwasherSummary(machine) {
@@ -297,13 +299,45 @@ function dishwasherShortage(supplies) {
   ]) : '';
 }
 
+function ingredientRow(row) {
+  const name = escapeHtml(row.name);
+  const detail = row.blockedReason || `${row.usable} usable of ${row.onHand} on hand. ${row.storageFree} spaces left.`;
+  const adjust = (direction, label, mark, disabled) =>
+    `<button data-action="ingredient-batch" data-id="${row.id}" data-delta="${direction}" aria-label="${label} ${name} batch" ${disabled ? 'disabled' : ''}>${mark}</button>`;
+  return `<article class="ingredient-row" title="${escapeHtml(detail)}">
+    <div class="ingredient-label">${itemArt('ingredient-' + row.id)}<strong>${name}</strong><small>${money(row.unitPrice)} each</small></div>
+    <span aria-label="${row.usable} usable">${row.usable}</span>
+    <span class="expected${row.nextQuantity < row.batchQuantity ? ' partial' : ''}" aria-label="${row.nextQuantity} fit now">${row.nextQuantity}</span>
+    <div class="quantity-controls">
+      ${adjust(-1, 'Decrease', '−', row.batchQuantity <= 0)}
+      <output aria-label="${name} delivery batch">${row.batchQuantity}</output>
+      ${adjust(1, 'Increase', '+', !row.storageAvailable || row.batchQuantity >= row.batchLimit)}
+    </div>
+  </article>`;
+}
+
 function renderIngredients(supplies) {
   const panel = document.querySelector('#ingredients-panel');
   panel.hidden = !ui.ingredientsOpen;
   if (!ui.ingredientsOpen) return;
   supplies ||= getSupplies(game);
-  const rows = supplies.ingredients.filter((row) => row.storageKind === ui.ingredientStorage);
-  paintWindow(panel, windowHeading('Ingredients', 'toggle-ingredients') + `<div class="supply-body">${supplyAlerts(supplies.shortages.ingredients)}<label class="storage-selector"><span>Storage</span><select id="ingredient-storage" aria-label="Ingredient storage"><option value="shelf" ${ui.ingredientStorage === 'shelf' ? 'selected' : ''}>Shelf</option><option value="fridge" ${ui.ingredientStorage === 'fridge' ? 'selected' : ''}>Fridge</option></select></label><div class="ingredient-list">${rows.map((row) => `<article class="ingredient-row" title="${escapeHtml(row.blockedReason || `${row.onHand} on hand · ${row.storageFree} free storage units`)}"><div class="ingredient-label">${itemArt('ingredient-' + row.id)}<strong>${escapeHtml(row.name)}</strong><small>${money(row.unitPrice)}</small></div><div class="quantity-controls"><button data-action="ingredient-batch" data-id="${row.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(row.name)} batch" ${row.batchQuantity <= 0 ? 'disabled' : ''}>−</button><output aria-label="${escapeHtml(row.name)} delivery batch">${row.batchQuantity}</output><button data-action="ingredient-batch" data-id="${row.id}" data-delta="1" aria-label="Increase ${escapeHtml(row.name)} batch" ${!row.storageAvailable || row.batchQuantity >= row.batchLimit ? 'disabled' : ''}>+</button></div></article>`).join('')}</div><p class="supply-note">Quantities are recurring batches. Payment is taken when goods arrive.</p>${deliveryStatus(supplies.deliveries.ingredient, supplies.deliveries.ingredient.scheduledCost)}</div>`);
+  const rows = supplies.ingredients.filter(row => row.storageKind === ui.ingredientStorage);
+  const trip = supplies.deliveries.ingredient;
+  const storage = rows[0];
+  const free = storage.storageFree + ' of ' + storage.storageCapacity + ' spaces free';
+  paintWindow(panel, windowHeading('Ingredients', 'toggle-ingredients') + `<div class="supply-body">
+    ${supplyAlerts(supplies.shortages.ingredients)}
+    <label class="storage-selector"><span>${free}</span>
+      <select id="ingredient-storage" aria-label="Ingredient storage">
+        <option value="shelf" ${ui.ingredientStorage === 'shelf' ? 'selected' : ''}>Shelf</option>
+        <option value="fridge" ${ui.ingredientStorage === 'fridge' ? 'selected' : ''}>Fridge</option>
+      </select>
+    </label>
+    <div class="ingredient-cols"><span>Ingredient</span><span>Stock</span><span>Fits</span><span>Batch</span></div>
+    <div class="ingredient-list">${rows.map(ingredientRow).join('')}</div>
+    <p class="supply-note">Batches repeat every 10 days. The estimate uses current space. Pay only for what arrives.</p>
+    ${deliveryStatus(trip, trip.nextCost)}
+  </div>`);
 }
 
 function renderInventory(supplies) {

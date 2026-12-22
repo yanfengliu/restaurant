@@ -309,7 +309,7 @@ kbd { display: inline-block; padding: .1em .38em; background: var(--light); colo
 .skill-track i, .progress-track i, .delivery-track i, .wash-track i { display: block; height: 100%; border-radius: inherit; background: #258272; }
 .skill-row:first-child i, .blocked .delivery-track i { background: #c85b37; }
 .supply-window { z-index: 10; width: min(25em, 94vw); }
-.ingredients-panel { top: auto; bottom: calc(var(--base) + 8px); }
+.ingredients-panel { width: min(29em, 94vw); top: auto; bottom: calc(var(--base) + 8px); }
 .inventory-panel { width: min(22em, 94vw); }
 .supply-body { padding: 1em; }
 .supply-body > .supply-note, .inspector-content .payroll-note { padding: .8em 0 0; }
@@ -321,10 +321,34 @@ kbd { display: inline-block; padding: .1em .38em; background: var(--light); colo
   .ingredient-list { min-height: 6em; overflow: auto; scrollbar-width: thin; scrollbar-color: #98a390 transparent; }
   .ingredients-panel .supply-body > :not(.ingredient-list) { flex-shrink: 0; }
 }
-.ingredient-row { padding: .5em 0; border-bottom: 1px solid #e5d8c0; display: flex; align-items: center; justify-content: space-between; gap: .5em; }
+.ingredient-row, .ingredient-cols {
+  display: grid;
+  grid-template-columns: minmax(10em, 1fr) 3em 3em 8.1em;
+  gap: .35em;
+  align-items: center;
+  text-align: center;
+}
+.ingredient-cols { padding: 0 0 .52em; color: var(--muted); }
+.ingredient-cols span { font-size: .87em; font-weight: 650; }
+.ingredient-cols > :first-child, .ingredient-label { text-align: left; }
+.ingredient-row { padding: .48em 0; border-bottom: 1px solid #e5d8c0; font-variant-numeric: tabular-nums; }
+.ingredient-row .expected { color: var(--muted); }
+.ingredient-row .partial { color: #99471c; background: var(--peach); border-radius: 5px; }
+.delivery-summary.quote { color: var(--muted); font-size: .92em; margin-top: .3em; }
+@media (max-width: 410px) {
+  .ingredient-cols, .ingredient-row { grid-template-columns: minmax(6em, 1fr) 2.8em 2.4em 7.2em; gap: .18em; }
+  .ingredient-row .ingredient-label .item-art { display: none; }
+  .ingredient-row .ingredient-label { grid-template-columns: 1fr; }
+}
 .ingredient-label { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: .6em; }
 .ingredient-label .item-art { width: 3.6em; height: 3.6em; background: var(--linen); border-radius: 10px; grid-row: span 2; }
 .ingredient-label small { color: #935219; font-weight: 600; font-size: .92em; }
+@media (min-height: 676px) and (max-height: 870px) {
+  .ingredient-row { padding-block: clamp(.15em, (100vh - 675px) * .024, .48em); }
+  .ingredient-label .item-art { width: clamp(2.48em, (100vh - 400px) * .095, 3.6em); height: auto; aspect-ratio: 1; }
+  .ingredients-panel .supply-body { padding-block: .72em; }
+  .ingredients-panel .supply-note { padding-top: .54em; }
+}
 .quantity-controls output { min-width: 2.15em; text-align: center; font-weight: 700; }
 .delivery-status, .dishwasher-summary { border-radius: 10px; background: #e3edde; padding: .85em; margin: 1em; font-size: .94em; }
 .supply-body .delivery-status, .dishwasher-summary { margin: .84em 0 0; }
