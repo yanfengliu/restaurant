@@ -93,12 +93,20 @@ test('an isolated washer needs a real route to a corner and resumes after renova
 
 test('a chair between disconnected rooms cannot lead a diner into a sealed washroom', () => {
   const game = createGame();
+  // Seat a diner who needs the washroom before the second restock. Stock
+  // allocation later changes which parties find a free table in this row.
+  game.seed = 42;
   place(game, 'plant', 13, 14);
   const seat = at(game, 14, 13);
   const seated = () => game.guests.find((guest) => guest.seatId === seat.id && guest.state === 'eating' && guest.toiletNeed);
-  until(game, seated, 360);
+  until(game, seated, 285);
   const diner = seated();
+  const open = reload(game), other = byId(open.guests, diner.id);
+  act(open, { type: 'REMOVE', id: at(open, 13, 14).id });
+  until(open, () => other.state !== 'eating');
+  assert.equal(other.state, 'toilet');
   until(game, () => diner.state !== 'eating');
+  assert.equal(game.elapsed, open.elapsed);
   assert.equal(diner.state, 'leaving');
   assert.equal(diner.exitBlocked, false);
   assert.deepEqual(diner.path.at(-1), { x: 11, z: 3 });
