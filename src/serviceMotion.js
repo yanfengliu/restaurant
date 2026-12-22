@@ -1,0 +1,191 @@
+import { MathUtils, Vector3 } from 'three';
+
+const { smoothstep: smooth, clamp } = MathUtils;
+const angleGap = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+// Sample the last fixed step in display time. Keep two *positions*, never
+// references to a mutable actor. Edits and new saves reconcile immediately.
+export function sampleRoute(track, actor, elapsed, reset = false) {
+  const x = actor.x + 0.5, z = actor.z + 0.5;
+  if (!track || reset || elapsed < track.time || elapsed > track.time + 0.5 ||
+      (elapsed === track.time && (x !== track.x || z !== track.z))) {
+    return { x, z, fromX: x, fromZ: z, time: elapsed, span: 0 };
+  }
+  if (elapsed !== track.time) {
+    track.fromX = track.x; track.fromZ = track.z;
+    track.span = elapsed - track.time;
+    track.time = elapsed; track.x = x; track.z = z;
+  }
+  return track;
+}
+
+export function sampleStride(track, remainder, out) {
+  const t = track.span ? clamp(remainder / track.span, 0, 1) : 1;
+  const dx = track.x - track.fromX, dz = track.z - track.fromZ;
+  out.x = track.fromX + dx * t; out.z = track.fromZ + dz * t;
+  const distance = Math.hypot(dx, dz);
+  out.moving = distance > 0.0001;
+  out.dx = distance ? dx / distance : 0;
+  out.dz = distance ? dz / distance : 0;
+  out.offsetX = 0; out.offsetZ = 0;
+  return out;
+}
+
+// Opposite traffic in a single-tile aisle shares the lane. Move right in
+// each actor's local frame, easing in and out over an approach of one metre.
+export function passOnRight(a, b) {
+  if (!a.moving && !b.moving) return;
+  const dot = a.dx * b.dx + a.dz * b.dz;
+  if (a.moving && b.moving && dot > -0.4) return;
+  const vx = b.x - a.x, vz = b.z - a.z;
+  const distance = Math.hypot(vx, vz);
+  if (distance > 1.1) return;
+  const lateral = a.moving ? a.dz * vx - a.dx * vz : b.dx * vz - b.dz * vx;
+  if (Math.abs(lateral) > 0.55) return;
+  const amount = smooth(1.1 - distance, 0, 0.83) * (1 - Math.abs(lateral) / 0.55);
+  const offset = (a.moving && b.moving ? 0.27 : 0.36) * amount * (lateral > 0.05 ? -1 : 1);
+  for (const person of [a, b]) {
+    if (!person.moving) continue;
+    person.offsetX += offset * person.dz;
+    person.offsetZ -= offset * person.dx;
+  }
+}
+
+
+
+// This is a view of the service ledger. Never decide who owns a table or a
+// plate here. Project the point used by both the resting dish and the wrist.
+export function placeSetting(seat, table, out = new Vector3()) {
+  return out.set(0.27 * (seat.x - table.x), 0.845, 0.27 * (seat.z - table.z));
+}
+
+export function servicePlan(game, actor, findObject, findWare) {
+  const plan = { action: '', seated: false, tableDistance: 1 };
+  const atRest = !actor.path.length && !actor.blocked;
+  const guest = actor.guestId && game.guests.find(g => g.id === actor.guestId);
+  const order = actor.orderId && game.orders.find(o => o.id === actor.orderId);
+  if (!actor.role) {
+    if (!['waiting', 'ordered', 'eating'].includes(actor.state)) return plan;
+    const table = findObject(actor.tableId);
+    if (!table) return plan;
+    plan.seated = true;
+    plan.look = table;
+    plan.tableDistance = Math.hypot(table.x - actor.x, table.z - actor.z);
+    plan.action = actor.state === 'waiting' ? 'menu' : actor.state === 'eating' ? 'eat' : '';
+    plan.waiter = game.staff.find(s => s.guestId === actor.id && !s.path.length && !s.blocked);
+    return plan;
+  }
+  if (!atRest || actor.task === 'idle') {
+    // Start turning the head and shoulders on approach. The path remains the
+    // engine's. A server can see where to put a plate before reaching a seat.
+    if (actor.path.length && !actor.blocked) {
+      const ahead = actor.path.at(-1);
+      const goal = actor.task === 'serving' ? guest && findObject(guest.tableId)
+        : actor.task === 'taking-order' ? guest
+        : findObject(actor.task === 'pickup' ? order?.sourceId : actor.taskTarget);
+      if (goal) {
+        const p = actor.task === 'serving' ? placeSetting(guest, goal) : { x: 0, z: 0 };
+        plan.arrival = {
+          x: ahead.x + 0.5, z: ahead.z + 0.5,
+          yaw: Math.atan2(goal.x + p.x - ahead.x, goal.z + p.z - ahead.z) - (actor.task === 'serving' ? 0.33 : 0),
+        };
+      }
+    }
+    return plan;
+  }
+  const destination = findObject(actor.task === 'pickup' ? order?.sourceId : actor.taskTarget);
+  plan.look = destination;
+  switch (actor.task) {
+    case 'cooking':
+      if (order?.state === 'cooking') plan.action = ['stove', 'oven', 'fryer'].includes(destination?.type) ? 'cook' : 'prep';
+      break;
+    case 'taking-order':
+      plan.look = guest; plan.action = 'write';
+      break;
+    case 'cleaning': plan.action = 'clean'; break;
+    case 'dish-wash': plan.action = 'wash'; break;
+    case 'serving': {
+      const table = guest && findObject(guest.tableId);
+      if (!table) break;
+      const p = placeSetting(guest, table);
+      plan.dish = p.add(new Vector3(table.x + 0.5, 0, table.z + 0.5));
+      plan.look = table;
+      break;
+    }
+    case 'pickup': case 'dish-collect': case 'machine-collect': case 'machine-unload':
+      plan.dish = findWare(actor.wareId);
+      break;
+    case 'machine-load': case 'machine-return': case 'dish-return': case 'dish-to-sink': case 'meal-dispose':
+      if (destination) {
+        const dy = destination.type === 'dishwasher' ? 1.01 : 0.945;
+        plan.dish = new Vector3(destination.x + 0.5, dy, destination.z + 0.5);
+      }
+      break;
+  }
+  return plan;
+}
+
+// The last two quarter-second beats are spent turning toward the pass,
+// bending, then transferring the dish. Use local space so the same gesture
+// works from either side of a table. Step back before changing tasks.
+export function choreograph(u, heading, clock, fraction, dt, reset) {
+  const { data, stride: s, plan } = u;
+  const x = data.x + 0.5, z = data.z + 0.5;
+  const pace = Math.hypot(s.x - x, s.z - z);
+  const next = data.path[0];
+  const direction = s.moving ? Math.atan2(s.dx, s.dz)
+    : next ? Math.atan2(next.x - data.x, next.z - data.z) : heading;
+  const resting = !s.moving || pace < 0.06;
+  const seated = plan.seated && resting;
+  const progress = data.timer + fraction;
+  const action = resting ? plan.action : '';
+  let yaw = direction, touch = 0, stepX = 0, stepZ = 0, handoff = null, gaze = 0;
+  if (plan.look) {
+    let goal = Math.atan2(plan.look.x - data.x, plan.look.z - data.z);
+    if (plan.dish && data.timer > 0) {
+      const dx = plan.dish.x - x, dz = plan.dish.z - z;
+      const distance = Math.hypot(dx, dz) || 1;
+      const t = clamp((progress - 0.25) / 0.5, 0, 1);
+      touch = smooth(t, 0.17, 0.98);
+      const advance = clamp(distance - 0.621, 0, 0.61) * smooth(t, 0.015, 0.88);
+      stepX = advance * dx / distance;
+      stepZ = advance * dz / distance;
+      // The hand is to the actor's right. Keep the center of the tray just
+      // above it while the server takes the final short step.
+      goal = Math.atan2(dx, dz) - Math.asin(clamp(0.202 / (distance - advance), 0, 0.75));
+      handoff = new Vector3(0.202, plan.dish.y - 0.026,
+        Math.min(0.68, Math.sqrt(Math.max(0, (distance - advance) ** 2 - 0.202 ** 2))));
+    }
+    const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
+    yaw += angleGap(goal, yaw) * (1 - smooth(pace, 0.005, lookAhead));
+    if (plan.waiter) {
+      const look = Math.atan2(plan.waiter.x - data.x, plan.waiter.z - data.z);
+      gaze = clamp(angleGap(look, yaw), -0.62, 0.62);
+    } else gaze = clamp(angleGap(goal, heading), -0.42, 0.42);
+  } else if (plan.arrival) {
+    const a = plan.arrival;
+    const distance = Math.hypot(a.x - s.x, a.z - s.z);
+    const turn = angleGap(a.yaw, direction);
+    const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
+    yaw = direction + turn * (1 - smooth(distance, 0.005, lookAhead));
+    gaze = clamp(turn, -0.43, 0.43) * (1 - smooth(distance, 0, lookAhead + 0.63));
+  } else if (s.moving && next) {
+    const approach = Math.atan2(next.x - data.x, next.z - data.z);
+    gaze = clamp(angleGap(approach, direction), -0.31, 0.31);
+  }
+  if (plan.dish || reset) {
+    u.stepX = stepX; u.stepZ = stepZ; u.release = 0;
+  } else {
+    // Stay over the planted foot for the first instant after transfer.
+    u.release = (u.release || 0) + dt;
+    const settle = 1 - smooth(u.release, 0.02, 0.41);
+    stepX = (u.stepX || 0) * settle; stepZ = (u.stepZ || 0) * settle;
+  }
+  const passX = clamp(s.offsetX, -0.345, 0.345);
+  const passZ = clamp(s.offsetZ, -0.345, 0.345);
+  return {
+    x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
+    seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
+    service: { clock, progress, gaze, action, touch, handoff },
+  };
+}

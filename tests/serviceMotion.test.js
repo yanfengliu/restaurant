@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Group, Vector3 } from 'three';
+import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
+import { choreograph, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
+import { createGame, tick } from '../src/engine.js';
+
+test('route samples use fixed endpoints, preserve corners, and reconcile loads and edits', () => {
+  const data = { x: 5, z: 2 };
+  let path = sampleRoute(undefined, data, 2);
+  data.x = 5.4;
+  sampleRoute(path, data, 2.25);
+  // Mutating the next authoritative position must not move the sampled leg.
+  data.z = 7;
+  const half = sampleStride(path, 0.125, {});
+  assert.equal(half.x, 5.7); assert.equal(half.z, 2.5);
+  assert.equal(sampleStride(path, 0.25, {}).x, 5.9);
+  path = sampleRoute(path, data, 2.25);
+  assert.equal(sampleStride(path, 0, {}).z, 7.5);
+  path = sampleRoute(path, { x: 0, z: 0 }, 0, true);
+  assert.equal(sampleStride(path, 0, {}).moving, false);
+});
+
+test('opposing walkers use separate sides and a stopped actor retains the assigned position', () => {
+  const stride = dz => ({ x: 0, z: 0, dx: 0, dz, moving: Boolean(dz), offsetX: 0, offsetZ: 0 });
+  const a = stride(1), b = stride(-1);
+  passOnRight(a, b);
+  assert.ok(a.offsetX - b.offsetX > 0.5);
+  assert.equal(a.offsetZ + b.offsetZ, 0);
+  const still = stride(0), c = stride(1);
+  passOnRight(still, c);
+  assert.equal(still.offsetX, 0);
+  assert.ok(c.offsetX > 0.3);
+});
+
+test('the same place setting stays between the table centre and each diner at all four rotations', () => {
+  const table = { x: 7, z: 3 };
+  for (const [x, z] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+    const p = placeSetting({ x: table.x + x, z: table.z + z }, table);
+    assert.deepEqual(p.toArray(), [0.27 * x, 0.845, 0.27 * z]);
+  }
+});
+
+function trace(rate) {
+  const game = createGame();
+  tick(game, 17);
+  const sam = game.staff.find(s => s.name === 'Sam');
+  const group = createCharacter(sam), u = group.userData;
+  const prop = new Group(), support = () => 0.1;
+  const find = id => game.objects.find(item => item.id === id);
+  const source = new Vector3(7.68, 1.05, 7.7), table = new Vector3(9.77, 0.945, 10.5);
+  u.stride = {};
+  const checks = [];
+  let lastStep, previous, carrying = false, transfers = 0;
+  try {
+    for (let i = 0; i <= rate * 6.25; i++) {
+      if (i) tick(game, 1 / rate);
+      const clock = game.elapsed + game.accumulator;
+      if (lastStep !== game.elapsed) {
+        lastStep = game.elapsed;
+        u.track = sampleRoute(u.track, sam, lastStep);
+        u.plan = servicePlan(game, sam, find, () => source.clone().add(new Vector3(0, -0.1, 0)));
+        if (sam.task === 'serving') u.carried.add(prop);
+        else u.carried.clear();
+      }
+      sampleStride(u.track, game.accumulator, u.stride);
+      const plan = choreograph(u, group.rotation.y, clock, game.accumulator, 1 / rate, i === 0);
+      const move = updateCharacterPlacement(group, { ...plan, dt: 1 / rate, interpolated: true, y: 0.1, reset: i === 0 });
+      updateCharacter(group, { ...move, ...plan, dt: 1 / rate, support });
+      const held = sam.task === 'serving';
+      const plate = held ? u.carried.getWorldPosition(new Vector3()) : clock < 20.25 ? source : table;
+      if (held !== carrying) {
+        // Under half the 26 mm palm-to-ware offset, including one display
+        // sample of the outgoing lift at the coarsest replay rate.
+        assert.ok(plate.distanceTo(previous) < 0.013, 'continuous transfer at ' + clock + ' s, ' + rate + ' Hz');
+        transfers++;
+      }
+      if (held) {
+        const up = new Vector3(0, 1, 0).transformDirection(u.carried.matrixWorld);
+        assert.ok(up.y > 0.99999);
+        const palm = u.palms.R.clone().applyMatrix4(u.bones.handR.matrixWorld);
+        assert.ok(palm.add(new Vector3(0, 0.026, 0)).distanceTo(plate) < 0.00001);
+        if (clock > 22) {
+          const diner = new Vector3(10.5, 1.34, 10.5);
+          // Clear a 14 cm head and a 16 cm plate, with a small margin for hair.
+          assert.ok(plate.distanceTo(diner) > 0.34, 'dish passes clear of the diner');
+        }
+      }
+      if (previous) assert.ok(plate.distanceTo(previous) * rate < 5, 'bounded carrying pivot at ' + clock);
+      if (i % (rate / 2) === 0) checks.push(plate.toArray());
+      previous = plate;
+      carrying = held;
+    }
+    assert.equal(transfers, 2);
+    return checks;
+  } finally { u.disposeCharacter(); }
+}
+
+test('the burger travels from burner to table once on a level palm at 30, 60, 144 and 240 Hz', () => {
+  const reference = trace(240);
+  for (const rate of [30, 60, 144]) {
+    const samples = trace(rate);
+    assert.equal(samples.length, reference.length);
+    samples.forEach((point, i) => {
+      const difference = new Vector3(...point).distanceTo(new Vector3(...reference[i]));
+      // One frame of motion at 30 Hz on the fastest 5 m/s carrying pivot.
+      assert.ok(difference < 5 / 30, rate + ' Hz, sample ' + i + ', difference ' + difference);
+    });
+  }
+});

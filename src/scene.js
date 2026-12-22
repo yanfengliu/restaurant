@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { createHearth, createUtensils } from './serviceProps.js';
+import { sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -447,21 +449,27 @@ export function createScene(container, callbacks = {}) {
     }
     return group;
   }
+  const floorGrid = new Uint8Array(24 * 24);
   function syncFloors() {
     const tiles=game?.floors || [];
     const structure=new Set((game?.objects||[]).filter(data=>architectural(data.type)).map(data=>cellKey(data.x,data.z)));
     const signature = `${view}:${view === 'hygiene' && game?.stats?.cleanliness > 60}:${tiles.map(t=>`${t.x},${t.z},${t.style}`).join(';')}:${[...structure].join(';')}`;
     if(signature===floorSignature) return; floorSignature=signature;
-    clearChildren(floorLayer); floorMeshes.clear();
+    clearChildren(floorLayer); floorMeshes.clear(); floorGrid.fill(0);
     // Only extend under bare walls. Overlapping floor tiles flicker at shallow angles.
     for (const tile of tiles) structure.delete(cellKey(tile.x, tile.z));
     for(const tile of tiles) {
       const group=floorTile(tile,structure,view,true);
+      floorGrid[24 * tile.z + tile.x] = 1;
       floorLayer.add(group); floorMeshes.set(cellKey(tile.x,tile.z),group);
     }
     batches.replace('floors', [floorLayer]);
   }
-  function surfaceHeight(x,z) { return floorMeshes.has(cellKey(Math.round(x),Math.round(z)))?0.1:0.036; }
+  function surfaceHeight(x, z) {
+    const column = Math.round(x), row = Math.round(z);
+    return column >= 0 && column < 24 && floorGrid[row * 24 + column] ? 0.1 : 0.036;
+  }
+  function groundAt(x, z) { return surfaceHeight(x - 0.5, z - 0.5); }
   function objectHeight(type,x,z) {
     const surface=surfaceHeight(x,z);
     if(['painting','clock'].includes(type))return surface-(modelBaseHeights.get(type)||0);
@@ -540,18 +548,84 @@ export function createScene(container, callbacks = {}) {
   function personModel(data,isStaff=true) {
     const group=createCharacter(data,isStaff);characters.add(group);return group;
   }
-  function makePerson(data,isStaff){
-    const group=personModel(data,isStaff);group.position.set(data.x+0.5,personHeight(data,group),data.z+0.5);peopleLayer.add(group);return group;
+  const utensils = createUtensils({ box, cyl, softBox, material, palette });
+  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren });
+  let actors = [];
+  function makePerson(data, staff) {
+    const group = personModel(data, staff);
+    group.position.set(data.x + 0.5, personHeight(data, group), data.z + 0.5);
+    utensils(group, staff);
+    group.userData.stride = {};
+    peopleLayer.add(group);
+    return group;
   }
-  function syncPeople() {
-    const ids=new Set();
-    for(const data of [...(game?.staff || []),...(game?.guests || [])]) {
-      ids.add(data.id); let group=people.get(data.id);
-      if(group&&group.userData.appearance !== appearanceKey(data, Boolean(data.role))){clearChildren(group);peopleLayer.remove(group);people.delete(data.id);group=null;}
-      if(!group) { group=makePerson(data,Boolean(data.role)); people.set(data.id,group); }
-      group.userData.data=data;
+  function syncPeople(reset) {
+    const ids = new Set();
+    for (const data of [...game.staff, ...game.guests]) {
+      ids.add(data.id);
+      let group = people.get(data.id);
+      if (group && group.userData.appearance !== appearanceKey(data, Boolean(data.role))) {
+        clearChildren(group); peopleLayer.remove(group); people.delete(data.id); group = null;
+      }
+      if (!group) {
+        group = makePerson(data, Boolean(data.role));
+        people.set(data.id, group);
+      }
+      const u = group.userData;
+      u.data = data;
+      u.track = sampleRoute(u.track, data, game.elapsed, reset);
+      if (reset || !u.motion.initialized) {
+        u.resetPlacement = true;
+        const station = data.role && game.objects.find(o =>
+          (o.x - data.x) ** 2 + (o.z - data.z) ** 2 === 1 &&
+          ['stove', 'dishwasher', 'prep', 'sink', 'counter', 'coffee'].includes(o.type));
+        group.rotation.y = station ? Math.atan2(station.x - data.x, station.z - data.z) : (u.seed % 19 - 9) * 0.118;
+      }
     }
-    for(const [id,group] of people) if(!ids.has(id)) { clearChildren(group); peopleLayer.remove(group); people.delete(id); }
+    for (const [id, group] of people) if (!ids.has(id)) {
+      clearChildren(group); peopleLayer.remove(group); people.delete(id);
+    }
+    actors = [...people.values()];
+  }
+  const findObject = id => objects.get(id)?.userData.data;
+  function findWare(id) {
+    const ware = wareProps.get(id);
+    if (!ware) return null;
+    const p = ware.getWorldPosition(new THREE.Vector3());
+    p.y -= groundAt(p.x, p.z);
+    return p;
+  }
+  function syncService(reset) {
+    hearth.update(game, objects, reset);
+    for (const group of actors) {
+      const u = group.userData;
+      u.plan = servicePlan(game, u.data, findObject, findWare);
+    }
+  }
+  function animateService(elapsed) {
+    const fraction = game.accumulator, time = game.elapsed + fraction;
+    const dt = elapsed * game.speed, paused = game.speed === 0;
+    hearth.draw(time);
+    // Compute paths first so every pair uses positions from the same frame.
+    for (let i = 0; i < actors.length; i++) {
+      const u = actors[i].userData, stride = sampleStride(u.track, fraction, u.stride);
+      for (let j = 0; j < i; j++) passOnRight(stride, actors[j].userData.stride);
+    }
+    for (const group of actors) {
+      const u = group.userData;
+      const reset = Boolean(u.resetPlacement);
+      const plan = choreograph(u, group.rotation.y, time, fraction, dt, reset);
+      const { x, z, heading, moving, seated, tableDistance, service } = plan;
+      const placement = updateCharacterPlacement(group, {
+        x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,
+      });
+      u.resetPlacement = false;
+      updateCharacter(group, { dt, ...placement, moving, seated, tableDistance, paused, support: groundAt, service });
+      u.indicator.visible = Boolean(u.data.blocked || u.data.exitBlocked);
+      if (u.indicator.visible) {
+        u.indicator.quaternion.copy(group.quaternion).invert().multiply(camera.quaternion);
+      }
+    }
   }
   function syncTableProps() {
     if(game?.supplies){for(const group of tableProps.values()){clearChildren(group);propsLayer.remove(group);}tableProps.clear();return;}
@@ -595,14 +669,15 @@ export function createScene(container, callbacks = {}) {
       }else if(unit.state==='guest'){
         const guest=(game.guests||[]).find(actor=>actor.id===unit.guestId);parent=objects.get(guest?.tableId);
         const seat=objects.get(guest?.seatId)?.userData.data,table=parent?.userData.data,r=angle(table?.rotation);
-        const dx=(seat?.x??table?.x??0)-(table?.x??0),dz=(seat?.z??table?.z??0)-(table?.z??0);
-        position.set((dx*Math.cos(r)-dz*Math.sin(r))*0.27,0.845,(dx*Math.sin(r)+dz*Math.cos(r))*0.27);scale=0.9;recipeId=guest?.recipeId||guest?.mealRecipeId||null;
+        if (seat && table) placeSetting(seat, table, position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -r);
+        scale = 0.9; recipeId = guest?.recipeId || guest?.mealRecipeId || null;
       }else{
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
         position.set(unit.state==='washing'?0:0.18, type==='table'?0.845:type==='fryer'?1.22:0.95,unit.state==='washing'?0.04:0.2);position.y+=index*0.028;
-        if(order?.state==='ready')recipeId=order.recipeId;
+        if (order?.state === 'ready') recipeId = order.recipeId;
+        if (order) scale = 0.9;
       }
       if(!parent){removeProp(wareProps,unit.id);continue;}
       const signature=JSON.stringify([unit.type,unit.state,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt]);
@@ -959,18 +1034,7 @@ export function createScene(container, callbacks = {}) {
     refreshGeometry();
     needsRender = false;
     dt = Math.min(dt, 0.1);
-    for(const group of people.values()) {
-      const u=group.userData,d=u.data, tx=Number(d.x)+0.5,tz=Number(d.z)+0.5;
-      const dx=tx-group.position.x,dz=tz-group.position.z,distance=Math.hypot(dx,dz),paused=game?.speed===0;
-      const state=String(d.state||d.task||'').toLowerCase(),sit=!u.isStaff&&['waiting','ordered','eating','waitingfood','waiting_food','served','dining'].includes(state);
-      const table=sit?objects.get(d.tableId)?.userData.data:null;
-      const heading=table?Math.atan2(table.x-d.x,table.z-d.z):distance>0.002?Math.atan2(dx,dz):group.rotation.y;
-      const placement=updateCharacterPlacement(group,{x:tx,y:personHeight(d,group),z:tz,heading,dt,paused,reset:Boolean(u.resetPlacement)});
-      u.resetPlacement=false;
-      updateCharacter(group,{dt,...placement,seated:sit,tableDistance:table?Math.hypot(table.x-d.x,table.z-d.z):1,paused,support:(x,z)=>surfaceHeight(x-0.5,z-0.5)});
-      u.indicator.visible=!u.isStaff&&(/wait|order|unhappy/.test(state));u.indicator.rotation.copy(camera.rotation);
-
-    }
+    if (game) animateService(dt);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();
@@ -993,8 +1057,8 @@ export function createScene(container, callbacks = {}) {
       if (layout || replaced) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
       } else if (view === 'hygiene') syncFloors();
-      syncDishwashers();syncPeople();syncTableProps();syncSupplies();
-      if(replaced) { frameRoom(); for(const group of people.values())group.userData.resetPlacement=true; }
+      syncDishwashers(); syncPeople(replaced); syncTableProps(); syncSupplies(); syncService(replaced);
+      if (replaced) frameRoom();
       if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },
     setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
@@ -1009,7 +1073,7 @@ export function createScene(container, callbacks = {}) {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

@@ -82,7 +82,7 @@ export function createCharacter(data, isStaff = true) {
     head: byName.head, leftLeg: byName.thighL, rightLeg: byName.thighR,
     leftArm: byName.upperArmL, rightArm: byName.upperArmR,
     lowerLegs: [byName.shinL, byName.shinR], feet: [byName.footL, byName.footR], forearms: [byName.forearmL, byName.forearmR],
-    appearance: appearanceKey(data, isStaff), palms, motion: { initialized: false, cycle: 0.25, walk: 0, seated: 0, carry: 0, feet: {} },
+    appearance: appearanceKey(data, isStaff), palms, motion: { initialized: false, cycle: 0.72, walk: 0, seated: 0, carry: 0, feet: {} },
     disposeCharacter() {
       if (disposed) return; disposed = true;
       skeleton.dispose(); geometry.dispose(); material.dispose(); token.geometry.dispose(); token.material.dispose();
@@ -93,8 +93,8 @@ export function createCharacter(data, isStaff = true) {
   return group;
 }
 
-function worldPoint(bone) { return bone.getWorldPosition(new THREE.Vector3()); }
-function worldOrientation(bone) { return bone.getWorldQuaternion(new THREE.Quaternion()); }
+function worldPoint(bone) { return new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld); }
+function worldOrientation(bone) { return new THREE.Quaternion().setFromRotationMatrix(bone.matrixWorld); }
 function setWorldOrientation(bone, orientation) {
   bone.quaternion.copy(worldOrientation(bone.parent).invert().multiply(orientation)); bone.updateWorldMatrix(false, true);
 }
@@ -143,67 +143,275 @@ function armContact(group, side, palm, normal, direction) {
   twist(lower, signedPalmTurn(lower, normal) * 0.65); setWorldOrientation(hand, orientation);
 }
 
+// Pretransform each weighted shoe point into its influencing bones' local
+// frames once. This is the same linear skinning as the shader (identity bind),
+// including blended heel vertices, without 124 matrix products per actor.
+const sole = template.shoes.map(index => {
+  const weights = [];
+  for (let j = 4 * index; j < 4 * index + 4; j++) {
+    const w = Math.fround(template.skinWeight[j]);
+    if (!w) continue;
+    const bone = template.skinIndex[j];
+    const v = new THREE.Vector3().fromArray(template.positions, 3 * index);
+    v.applyMatrix4(new THREE.Matrix4().fromArray(asset.bones[bone].inverse)).multiplyScalar(w);
+    weights.push({ bone, x: v.x, y: v.y, z: v.z, w });
+  }
+  return weights;
+});
+
 function groundCharacter(group, support) {
   const u = group.userData;
-  group.updateWorldMatrix(true, false); group.updateMatrixWorld(true);
+  group.updateWorldMatrix(true, true);
   let gap = Infinity;
-  for (const index of template.shoes) {
-    const p = new THREE.Vector3().fromBufferAttribute(u.mesh.geometry.attributes.position, index);
-    u.mesh.applyBoneTransform(index, p).applyMatrix4(u.mesh.matrixWorld);
-    gap = Math.min(gap, p.y - support(p.x, p.z));
+  for (const weights of sole) {
+    let x = 0, y = 0, z = 0;
+    for (const p of weights) {
+      const m = u.skeleton.bones[p.bone].matrixWorld.elements;
+      x += m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12] * p.w;
+      y += m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13] * p.w;
+      z += m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14] * p.w;
+    }
+    gap = Math.min(gap, y - support(x, z));
   }
   u.body.position.y -= gap;
-  group.updateMatrixWorld(true); u.skeleton.update(); u.mesh.boundingBox = null;
-  u.indicator.position.y = worldPoint(u.bones.head).y - group.position.y + 0.43;
+  u.body.updateMatrixWorld(true);
+  u.mesh.boundingBox = null;
+  u.indicator.position.y = u.bones.head.matrixWorld.elements[13] - group.position.y + 0.51;
 }
 
+
+
+// Solve contacts in the actor's frame, then put the wrists back under the
+// skinned armature. The same palm anchors drive utensils and actual tableware.
+const down = new THREE.Vector3(0, -1, 0);
+const crossBody = new THREE.Vector3(1, 0, 0);
+const mouthInHead = new THREE.Vector3(0, 1.545, 0.116).applyMatrix4(rest[names.head].world.clone().invert());
+const smooth = THREE.MathUtils.smoothstep;
+
+function reach(group, side, weight, point, normal, direction) {
+  if (weight < 0.001) return;
+  const { bones } = group.userData;
+  const arm = [bones['upperArm' + side], bones['forearm' + side], bones['hand' + side]];
+  const relaxed = weight < 0.999 ? arm.map(bone => bone.quaternion.clone()) : null;
+  armContact(group, side, point.applyMatrix4(group.matrixWorld), normal, direction);
+  if (relaxed) {
+    arm.forEach((bone, index) => bone.quaternion.slerp(relaxed[index], 1 - weight));
+    arm[0].updateWorldMatrix(false, true);
+  }
+}
+
+function serviceArms(group, heading, forward, distance, service) {
+  const u = group.userData, m = u.motion;
+  const { clock = 0, action = '', progress = 0, handoff = null } = service ?? {};
+  const active = m.gesture;
+  const weight = m.actionWeight;
+  const wave = Math.sin(clock * 5.2 + u.seed);
+  const right = crossBody.clone().applyQuaternion(heading);
+  const left = right.clone().negate();
+  m.bite = 0;
+  if (m.seated > 0.001) {
+    const edge = Math.max(0.35, distance - 0.43);
+    const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
+    const palmRight = new THREE.Vector3(0.25, 0.868, edge);
+    let angle = 0;
+    if (service) {
+      const restTime = Math.sin(2.3 * clock + u.seed);
+      palmLeft.set(-0.19 - 0.016 * restTime, 0.869, edge + 0.018);
+      palmRight.set(0.20, 0.87 + 0.007 * (1 + wave), edge + 0.018 * restTime);
+      if (active === 'eat') {
+        // Pause at the plate, lift to the face, then chew before the next bite.
+        const phase = (progress % 3.65) / 3.65;
+        const lift = (smooth(phase, 0.18, 0.44) - smooth(phase, 0.57, 0.85)) * weight;
+        const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
+        group.worldToLocal(mouth);
+        const plate = new THREE.Vector3(0.115, 0.97 + 0.014 * wave, distance - 0.43 + 0.018 * restTime);
+        palmRight.lerp(plate, weight);
+        palmRight.lerp(mouth.add(new THREE.Vector3(0.118, -0.10, 0.048)), lift);
+        palmRight.x += Math.sin(lift * Math.PI) * 0.071;
+        m.bite = lift; angle = 0.85 * weight;
+      }
+      if (active === 'menu') {
+        palmLeft.lerp(new THREE.Vector3(-0.135, 1.015, 0.437), weight);
+        palmRight.lerp(new THREE.Vector3(0.135, 1.015, 0.437), weight);
+        angle = weight;
+      }
+    }
+    reach(group, 'L', m.seated, palmLeft, down.clone().lerp(right, active === 'menu' ? angle : 0).normalize(), forward);
+    reach(group, 'R', m.seated, palmRight, down.clone().lerp(left, angle).normalize(), forward);
+  }
+  if (m.seated < 0.01 && weight > 0.001) {
+    const stir = 5.3 * clock + 0.38 * Math.sin(4 * clock);
+    const chop = Math.sin(11 * clock);
+    if (active === 'cook' || active === 'prep') {
+      const cutting = active === 'prep';
+      const x = cutting ? 0.075 + 0.035 * Math.sin(stir) : 0.142 + 0.065 * Math.cos(stir);
+      const y = cutting ? 1.074 + 0.052 * chop : 1.121 + 0.028 * Math.cos(2 * stir);
+      reach(group, 'L', weight, new THREE.Vector3(-0.18, 1.025, 0.49), down, forward);
+      reach(group, 'R', weight, new THREE.Vector3(x, y, 0.48 + 0.055 * Math.sin(stir)), left, forward);
+    }
+    if (active === 'write') {
+      reach(group, 'L', weight, new THREE.Vector3(-0.093, 1.135, 0.332), up, forward);
+      reach(group, 'R', weight, new THREE.Vector3(0.02 + Math.sin(26 * clock) * 0.024, 1.21, 0.355 + wave * 0.018), left, forward);
+    }
+    if (active === 'wash' || active === 'clean') {
+      reach(group, 'L', weight, new THREE.Vector3(-0.16, 1.005, 0.52 - 0.025 * wave), down, forward);
+      reach(group, 'R', weight, new THREE.Vector3(0.12 + wave * 0.16, 1.002, 0.56 + 0.06 * Math.cos(clock * 5.2 + u.seed)), down, forward);
+    }
+  }
+  // Interpolate in contact space from the lip of the worktop to a level
+  // forearm. A pickup starts BEFORE the engine switches the dish owner.
+  const contact = handoff && action !== 'blocked' ? handoff : null;
+  if (contact) {
+    m.contact = contact.clone();
+    m.touch = service.touch;
+  }
+  const strength = Math.max(m.carry, m.touch || 0);
+  if (strength > 0.001) {
+    const palm = new THREE.Vector3(0.34, 1.06, 0.35);
+    if (service) palm.set(0.248, 1.085 + Math.sin(clock * 3.2) * 0.006, 0.39);
+    if (m.contact && m.touch > 0.001) {
+      palm.lerp(m.contact, m.touch);
+      palm.y += Math.sin(Math.PI * m.touch) * 0.072;
+    }
+    reach(group, 'R', strength, palm, up, forward);
+  }
+}
+
+function animateTools(group) {
+  const u = group.userData, m = u.motion;
+  if (!u.tools) return;
+  for (const tool of u.tools) {
+    tool.visible = tool.name === m.gesture && m.actionWeight > 0.08;
+    if (!tool.visible) continue;
+    const side = tool.userData.side;
+    const bone = u.bones['hand' + side];
+    tool.position.copy(u.palms[side]).applyMatrix4(bone.matrixWorld);
+    group.worldToLocal(tool.position);
+    tool.scale.setScalar(smooth(m.actionWeight, 0.08, 0.55));
+    if (tool.name === 'eat') {
+      const t = m.bite;
+      tool.rotation.set(0.36 - 0.97 * t, -0.59 - 1.36 * t, 0, 'YXZ');
+    }
+    if (tool.name === 'cook') tool.rotation.y = -0.11 - 0.2 * Math.cos(m.clock * 5.3);
+  }
+}
+
+
+
 /** Smooth displayed placement; a normal pause freezes the last rendered frame. */
-export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused = false, reset = false }) {
+export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused = false, reset = false, interpolated = false }) {
   const dx = x - group.position.x, dz = z - group.position.z, remaining = Math.hypot(dx, dz);
   const snap = reset || !group.userData.motion.initialized || (!paused && remaining > 4);
   if (paused && !snap) return { distance: 0, moving: false, snap: false };
   const before = group.position.clone();
-  if (snap) group.position.set(x, y, z);
+  if (snap || interpolated) group.position.set(x, y, z);
   else {
     const blend = 1 - Math.exp(-dt * 10);
     if (remaining > 0.002) { group.position.x += dx * blend; group.position.z += dz * blend; }
     group.position.y = y;
   }
   const turn = Math.atan2(Math.sin(heading - group.rotation.y), Math.cos(heading - group.rotation.y));
-  group.rotation.y += turn * (snap ? 1 : 1 - Math.exp(-dt * 14));
+  const motion = group.userData.motion;
+  if (snap || !interpolated) {
+    motion.angularSpeed = 0;
+    group.rotation.y += turn * (snap ? 1 : 1 - Math.exp(-dt * 14));
+  } else {
+    // A bounded pivot stops a tray from swinging through the guest or stove
+    // when a route doubles back. Integrate smaller arcs at high game speeds.
+    const holding = group.userData.carried.children.length > 0;
+    const rate = holding ? 5.65 : 8.4;
+    const acceleration = holding ? 31 : 48;
+    const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
+    let remaining = turn;
+    for (let i = 0; i < steps; i++) {
+      const speed = Math.sign(remaining) * Math.min(rate, Math.sqrt(1.75 * acceleration * Math.abs(remaining)), 21 * Math.abs(remaining));
+      const previous = motion.angularSpeed || 0;
+      motion.angularSpeed = previous + clamp(speed - previous, -acceleration * h, acceleration * h);
+      const yaw = (previous + motion.angularSpeed) * h / 2;
+      if (yaw * remaining >= remaining * remaining) {
+        group.rotation.y += remaining; motion.angularSpeed = 0; break;
+      }
+      group.rotation.y += yaw; remaining -= yaw;
+    }
+  }
   return { distance: snap ? 0 : Math.hypot(group.position.x - before.x, group.position.z - before.z), moving: !paused && remaining > 0.008, snap };
 }
 
 /** Pose only: all simulation coordinates, ids and reservations stay unchanged. */
-export function updateCharacter(group, { dt = 0, distance = 0, moving = false, seated = false, tableDistance = 1, paused = false, support = () => group.position.y, snap = false } = {}) {
+export function updateCharacter(group, { dt = 0, distance = 0, moving = false, seated = false, tableDistance = 1, paused = false, support = () => group.position.y, snap = false, service = null } = {}) {
   const u = group.userData, motion = u.motion, bones = u.bones, carrying = u.isStaff && u.carried.children.length > 0;
-  const context = `${seated}:${carrying}`;
+  const context = `${seated}:${carrying}:${service?.action ?? ''}`;
   if (paused && motion.initialized && motion.context === context && !snap) {
     // Building a floor while paused may change the support plane. Preserve the
     // frozen local pose while keeping its soles on that edited surface.
-    groundCharacter(group, support); return;
+    groundCharacter(group, support); u.skeleton.update(); return;
   }
   const initial = snap || !motion.initialized || (paused && motion.context !== context);
   const blend = initial ? 1 : 1 - Math.exp(-dt * 12);
   motion.seated += ((seated ? 1 : 0) - motion.seated) * blend;
   motion.walk += ((moving && !seated ? 1 : 0) - motion.walk) * blend;
   motion.carry += ((carrying ? 1 : 0) - motion.carry) * (initial ? 1 : 1 - Math.exp(-dt * 8));
-  if (!paused) motion.cycle += Math.min(distance, 0.2) / 0.8;
-  if (initial || distance > 1) motion.feet = {};
-  for (const [name, bone] of Object.entries(bones)) {
-    const r = rest[names[name]]; bone.position.copy(r.position); bone.quaternion.copy(r.quaternion); bone.scale.copy(r.scale);
+  const action = service?.action || '';
+  motion.clock = service?.clock || 0;
+  if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
+  const active = action && motion.gesture === action;
+  motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
+  if (carrying && motion.touch > 0.6) motion.carry = 1;
+  if (service?.handoff) {
+    motion.lastTouch = service.touch;
+    motion.release = 0;
+  } else {
+    motion.release = (motion.release || 0) + dt;
+    motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, 0.345));
   }
+  if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
+  if (!paused) motion.cycle = (motion.cycle + Math.min(distance, 0.4) / 1.16) % 1;
+  if (initial || distance > 1 || (!moving && motion.walk < 0.001)) {
+    motion.feet = {};
+    motion.cycle = 0.72;
+  }
+  for (let i = 0; i < rest.length; i++) {
+    const bone = u.skeleton.bones[i], r = rest[i];
+    bone.position.copy(r.position); bone.quaternion.copy(r.quaternion); bone.scale.copy(r.scale);
+  }
+
+  const phase = motion.cycle * Math.PI * 2, stride = motion.walk * (1 - motion.seated);
+  const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
+  const working = ['cook', 'prep', 'clean', 'wash'].includes(motion.gesture) ? motion.actionWeight : 0;
+  const lift = motion.bite || 0;
+  const act = service ? 1 : 0;
+  const reachForward = Math.max(motion.touch || 0, service?.touch || 0);
   u.body.position.set(0, 0, 0);
-  bones.root.position.y -= 0.2275 * motion.seated + 0.045 * motion.walk * (1 - motion.seated);
-  bones.root.position.z += 0.05 * motion.seated;
-  turn(bones.spine, 12 * Math.PI / 180 * motion.seated);
-  const phase = motion.cycle * Math.PI * 2;
-  for (const [side, sign] of [['L', -1], ['R', 1]]) {
-    turn(bones[`upperArm${side}`], sign * Math.sin(phase) * 0.25 * motion.walk);
-    turn(bones[`forearm${side}`], -0.12 - 0.05 * motion.walk);
-    twist(bones[`forearm${side}`], -sign * 0.9);
+  // Lower the pelvis through double-support and let the trunk counter-rotate
+  // against the legs. The small sway stays over the loaded foot.
+  bones.root.position.y -= 0.2275 * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
+  bones.root.position.z += 0.05 * motion.seated + 0.05 * working + 0.137 * reachForward;
+  bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
+  turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
+  turn(bones.spine, (0.21 + 0.09 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.chest, -0.195 * Math.cos(phase) * stride + 0.05 * working * Math.sin(clock * 4.2), up);
+  if (service) {
+    const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
+    const glance = (service.gaze || 0) + restLook * (working ? 0.07 : 0.29);
+    turn(bones.neck, clamp(glance, -0.64, 0.64), up);
+    turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
+      0.15 * lift + 0.04 * Math.sin(clock * 2.7 + u.seed) + (motion.gesture === 'write' ? 0.24 * motion.actionWeight : 0));
+    const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
+    u.mesh.morphTargetInfluences[0] = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
   }
-  group.updateWorldMatrix(true, false); group.updateMatrixWorld(true);
+  for (const [side, sign] of [['L', -1], ['R', 1]]) {
+    const arm = bones['upperArm' + side];
+    turn(arm, -sign * Math.cos(phase) * 0.34 * stride + act * (0.075 + 0.025 * breath));
+    if (service) {
+      const inward = front.clone().applyQuaternion(rest[names[arm.name]].orientation.clone().invert());
+      arm.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(inward, -sign * 0.17));
+    }
+    turn(bones['forearm' + side], -0.12 - 0.05 * motion.walk - act * (0.115 + 0.025 * breath));
+    twist(bones['forearm' + side], -sign * 0.9);
+  }
+  group.updateWorldMatrix(true, true);
+
+
   const heading = worldOrientation(group), forward = front.clone().applyQuaternion(heading);
   const ankleHeight = 0.097;
   for (const [side, sign, offset] of [['L', -1, 0], ['R', 1, 0.5]]) {
@@ -222,10 +430,13 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
       if (stance) { target.copy(foot.plant); footHeading.copy(foot.heading); }
       else {
         const t = (step - 0.55) / 0.45;
-        const landing = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.20 + (1 - t) * 0.36));
+        const landing = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.316 + (1 - t) * 0.522));
         landing.y = support(landing.x, landing.z) + ankleHeight; foot.landing = landing;
         target.copy(foot.start).lerp(landing, t * t * (3 - 2 * t)); target.y += Math.sin(t * Math.PI) ** 2 * 0.10;
         footHeading.copy(foot.heading).slerp(heading, t);
+        // Let the heel rise behind the trailing toe, then lift the toe for landing.
+        const roll = 0.29 * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t) ** 2;
+        footHeading.multiply(new THREE.Quaternion().setFromAxisAngle(crossBody, roll));
       }
       foot.stance = stance;
       target.lerp(restTarget, 1 - motion.walk);
@@ -240,20 +451,9 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // Skinning can dip below rest bounds between key poses. Test the actual shoe
   // surface each frame against grass/floor, rather than trusting bind endpoints.
   groundCharacter(group, support);
-  if (motion.seated > 0.001) for (const [side, sign] of [['L', -1], ['R', 1]]) {
-    const palm = group.localToWorld(new THREE.Vector3(sign * 0.25, 0.868, Math.max(0.35, tableDistance - 0.455 + 0.025)));
-    // Chair and tabletop heights share the actor's support surface.
-    const current = u.palms[side].clone().applyMatrix4(bones[`hand${side}`].matrixWorld);
-    armContact(group, side, current.lerp(palm, motion.seated), up.clone().negate(), forward);
-  }
-  if (motion.carry > 0.001) {
-    const arm = [bones.upperArmR, bones.forearmR, bones.handR], relaxed = arm.map(bone => bone.quaternion.clone());
-    const palm = group.localToWorld(new THREE.Vector3(0.34, 1.06, 0.35));
-    armContact(group, 'R', palm, up, forward);
-    const contact = arm.map(bone => bone.quaternion.clone());
-    arm.forEach((bone, index) => bone.quaternion.copy(relaxed[index]).slerp(contact[index], motion.carry));
-  }
+  serviceArms(group, heading, forward, tableDistance, service);
   group.updateMatrixWorld(true); u.skeleton.update();
+  animateTools(group);
   u.carried.visible = carrying;
   if (carrying) {
     // Pickup pronation is continuous. Ware stays level and directly above the
