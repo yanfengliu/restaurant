@@ -596,10 +596,12 @@ function panShape(geometry, recipe, cuts) {
     attr.needsUpdate = true;
   }
   let priorHeat, priorPlate = 0;
-  function shape(heat, plate) {
+  function shape(heat, plate, flowing) {
     if (heat === priorHeat && plate === priorPlate) return;
     if (heat !== priorHeat) blend(color, raw, cooked, heat);
-    if (plate !== priorPlate) {
+    // The pour computes position and normal from the two endpoints. Skip
+    // an intermediate mesh that the stream would immediately replace.
+    if (!flowing && plate !== priorPlate) {
       blend(position, pan, plated, plate);
       blend(normal, facing, normals, plate);
       if (plate > 0 && plate < 1) geometry.normalizeNormals();
@@ -613,7 +615,7 @@ function panShape(geometry, recipe, cuts) {
       position.needsUpdate = true;
     }
     priorHeat = heat;
-    priorPlate = plate;
+    priorPlate = flowing ? undefined : plate;
   }
   return { shape, pan, plated };
 }
@@ -823,9 +825,9 @@ export function createCuisine({ addMesh, material }) {
     garnish.scale.setScalar(0.9);
     mesh.frustumCulled = foam.frustumCulled = false;
     let prior;
-    function update(cook, plate = 0, stir = 0) {
+    function update(cook, plate = 0, stir = 0, flowing = false) {
       const smooth = THREE.MathUtils.smoothstep;
-      shape(Math.max(plate, smooth(cook, 0.04, 0.83)), plate);
+      shape(Math.max(plate, smooth(cook, 0.04, 0.83)), plate, flowing);
       mesh.material = plate === 1 ? finish : gloss;
       if (wet) {
         mesh.rotation.y = stir * 0.26 * (1 - plate);

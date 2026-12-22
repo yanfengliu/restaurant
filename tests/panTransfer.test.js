@@ -96,3 +96,19 @@ test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate'
     assert.ok(angle < 55, recipe + ' wrist bend ' + angle);
   }
 });
+
+test('dynamic stream lighting matches a fresh reconstruction through pause, return and rewind', t => {
+  for (const [recipe, angle] of [['pasta', 90], ['risotto', 180], ['chef-special', 270]]) {
+    const p = station(t, recipe, angle), geometry = p.dish.mesh.geometry;
+    const { position, normal } = geometry.attributes;
+    for (const clock of [8.21, 8.52, 8.73, 8.73, 9.05, 8.55, 8.12, 8.4]) {
+      plateEntree(p, clock);
+      const reference = geometry.clone();
+      reference.computeVertexNormals();
+      assert.deepEqual(normal.array, reference.attributes.normal.array, recipe + ' at ' + clock);
+      for (const value of normal.array) assert.ok(Number.isFinite(value));
+      if (clock === 8.12) assert.deepEqual(position.array, p.dish.pan);
+      reference.dispose();
+    }
+  }
+});

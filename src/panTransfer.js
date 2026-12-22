@@ -27,6 +27,29 @@ function pourState(p) {
     pivot: new Quaternion(), heading: new Quaternion(), offset: new Vector3() };
 }
 
+// The stream has packed, indexed float positions and unchanged topology.
+// Accumulate area-weighted normals directly into the same dynamic buffer.
+function surfaceNormals(geometry) {
+  const { position, normal } = geometry.attributes;
+  const corners = geometry.index.array, p = position.array, n = normal.array;
+  n.fill(0);
+  for (let i = 0; i < corners.length; i += 3) {
+    const a = 3 * corners[i], b = 3 * corners[i + 1], c = 3 * corners[i + 2];
+    const ux = p[c] - p[b], uy = p[c + 1] - p[b + 1], uz = p[c + 2] - p[b + 2];
+    const vx = p[a] - p[b], vy = p[a + 1] - p[b + 1], vz = p[a + 2] - p[b + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    n[a] += x; n[a + 1] += y; n[a + 2] += z;
+    n[b] += x; n[b + 1] += y; n[b + 2] += z;
+    n[c] += x; n[c + 1] += y; n[c + 2] += z;
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const x = n[i], y = n[i + 1], z = n[i + 2];
+    const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    n[i] *= scale; n[i + 1] *= scale; n[i + 2] *= scale;
+  }
+  normal.needsUpdate = true;
+}
+
 // A short sheet of sauce curls over the lip. Order the stream by the
 // distance to that edge, then fold it down into the receiving bowl.
 // The centre of each steak or chicken slice traverses the same path
@@ -54,7 +77,8 @@ function slide(p, pour, angle) {
       const bank = smooth(progress, 0.055, 0.176);
       const side = solid ? z : z * (1 - 0.55 * bank);
       const forward = Math.min(touch, progress) + (solid ? x - solid.cx : 0);
-      const edge = Math.hypot(Math.max(0, forward), side);
+      const xEdge = Math.max(0, forward);
+      const edge = Math.sqrt(xEdge * xEdge + side * side);
       const rise = solid ? smooth(progress, 0.059, 0.134) : smooth(edge, 0.131, 0.179);
       const y = SKILLET.floorY + 0.00015 + 0.072 * rise + unit * pan[j + 1];
       const run = along + c * forward + s * y + 0.038 * drop;
@@ -70,7 +94,7 @@ function slide(p, pour, angle) {
   if (cuts.length) for (const cut of cuts) stream(cut.from, cut.to, cut);
   else stream(0, position.count);
   position.needsUpdate = true;
-  mesh.geometry.computeVertexNormals();
+  surfaceNormals(mesh.geometry);
 }
 
 export function plateEntree(p, clock) {
@@ -112,14 +136,15 @@ export function plateEntree(p, clock) {
   pose.slope = lerp(pose.slope, 0.396 - 0.07 * tip, push);
   pose.scoopYaw = lerp(pose.scoopYaw, (-0.24 - 0.2 * travel) * (flip ? -1 : 1), push);
   setTurner(pose);
-  dish.update(cook, pour, pose.stir * (1 - push));
+  const flowing = pour > 0 && pour < 1;
+  dish.update(cook, pour, pose.stir * (1 - push), flowing);
   if (pour === 0) {
     ingredients.position.set(0, SKILLET.floorY + 0.00015, 0).applyQuaternion(pivot).add(pan.position);
     ingredients.quaternion.multiplyQuaternions(pivot, p.source.quaternion);
   } else {
     ingredients.position.copy(plate);
     ingredients.quaternion.copy(p.source.quaternion);
-    if (pour < 1) slide(p, pour, angle);
+    if (flowing) slide(p, pour, angle);
   }
   return lift;
 }
