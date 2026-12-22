@@ -5,7 +5,7 @@ import { refreshEyes } from './gaze.js';
 // Key by live model, not save id. A late reply must never paint a new
 // diner after a load, job change or restart that happens to reuse an id.
 export function portraits(createWorker, invalidate) {
-  let worker, serial = 0, active = true;
+  let worker, arrival, serial = 0, active = true;
   const records = new Map(), pending = new Map();
 
   function stop() {
@@ -13,9 +13,14 @@ export function portraits(createWorker, invalidate) {
     worker?.terminate();
     worker = null;
     pending.clear();
+    arrival = null;
   }
 
   function accept({ data: { id, surface } }) {
+    if (arrival?.id === id) {
+      arrival.surface = surface;
+      return;
+    }
     const record = pending.get(id);
     if (!record) return;
     pending.delete(id);
@@ -41,6 +46,27 @@ export function portraits(createWorker, invalidate) {
       // With workers disabled, the compact geometry is still fully animated.
       stop();
     }
+  }
+
+  // Reserve one compact surface, including the hands and blink channels.
+  // It can be replaced right up to the tick when the entrance opens.
+  const matches = guest => arrival && guest.id === arrival.guest.id && guest.name === arrival.guest.name;
+  function expect(guest) {
+    if (!worker || !guest) { arrival = null; return; }
+    if (matches(guest)) return;
+    const person = { id: guest.id, name: guest.name };
+    arrival = { id: ++serial, guest: person };
+    try {
+      worker.postMessage({ id: arrival.id, staff: false, person, detail: false });
+    } catch {
+      stop();
+    }
+  }
+  function take(guest) {
+    if (!matches(guest)) return;
+    const surface = arrival.surface;
+    arrival = null;
+    return surface;
   }
 
   function release(actor) {
@@ -79,5 +105,5 @@ export function portraits(createWorker, invalidate) {
     stop();
     for (const actor of records.keys()) release(actor);
   }
-  return { prepare, release, frame, dispose };
+  return { prepare, expect, take, release, frame, dispose };
 }

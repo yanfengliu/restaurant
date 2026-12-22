@@ -26,7 +26,7 @@ import { createCuisine, warmPatty, warmBurger } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry, solidProp } from './staticGeometry.js';
-import { WASH_SECONDS, availableMenu, serviceFront } from './engine.js';
+import { WASH_SECONDS, availableMenu, expectedGuest, serviceFront } from './engine.js';
 import { createFryer, FRYER } from './fryer.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
@@ -427,8 +427,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     if (moved) { syncHoods(); syncGauges(); }
   }
-  function personModel(data, isStaff = true) {
-    const group = createCharacter(data, isStaff);
+  function personModel(data, isStaff = true, prepared) {
+    const group = createCharacter(data, isStaff, false, prepared);
     group.userData.mesh.customDepthMaterial = skinDepth;
     characters.add(group);
     return group;
@@ -446,7 +446,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const hearth = createHearth(scene, { addMesh, material, clearChildren, burgerParts, fryPieces, panFood });
   let actors = [], pedestrians = [];
   function makePerson(data, staff) {
-    const group = personModel(data, staff);
+    const group = personModel(data, staff, staff ? undefined : faces.take(data));
     faces.prepare(group);
     group.position.set(data.x + 0.5, personHeight(data, group), data.z + 0.5);
     utensils(group, staff);
@@ -481,6 +481,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     for (const [id, group] of people) if (!ids.has(id)) {
       clearChildren(group); peopleLayer.remove(group); people.delete(id);
     }
+    // Give the worker time to build the compact outfit at 3x. If a sale
+    // changes the identity at the door, normal construction still applies.
+    faces.expect(game.arrivalIn <= 1.75 ? expectedGuest(game) : null);
     actors = [...people.values()];
     pedestrians = [...actors, delivery.actor];
   }

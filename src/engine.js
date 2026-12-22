@@ -899,6 +899,19 @@ function leave(game, guest, reason) {
   delete guest.orderId;
 }
 
+function guestIdentity(sequence) {
+  return { id: id(sequence, 'guest'), name: NAMES[Math.floor(random(sequence) * NAMES.length)] };
+}
+
+// A provisional appearance for the renderer. The next event, ticket or
+// decision can advance either sequence before this person reaches the door.
+export function expectedGuest(game) {
+  if (!game.open || game.bankrupt || game.guests.length >= 24) return null;
+  const sequence = { seed: game.seed, nextId: game.nextId };
+  random(sequence); // The interval to the following arrival is drawn first.
+  return guestIdentity(sequence);
+}
+
 function arrivals(game, seconds) {
   if (!game.open || game.bankrupt) return;
   game.arrivalIn -= seconds;
@@ -924,7 +937,7 @@ function arrivals(game, seconds) {
   }
   if (!selected || !availableMenu(game).length) { game.stats.lost++; game.stats.rating = Math.max(1, game.stats.rating - 0.015); return; }
   const guest = {
-    id: id(game, 'guest'), name: NAMES[Math.floor(random(game) * NAMES.length)], x: ENTRY.x, z: ENTRY.z,
+    ...guestIdentity(game), x: ENTRY.x, z: ENTRY.z,
     state: 'arriving', tableId: selected.table.id, seatId: selected.chair.id, path: routes.toChair(selected.chair),
     hunger: 70 + random(game) * 30, patience: 115 + random(game) * 35, happiness: 92,
     timer: 0, mealTime: 13 + random(game) * 9, toiletNeed: random(game) < 0.28, bill: 0,

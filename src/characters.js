@@ -26,10 +26,10 @@ export function appearanceKey(data, isStaff) {
   return JSON.stringify([isStaff, isStaff ? null : data.id, data.name, skills?.cooking, skills?.speed, skills?.clumsiness]);
 }
 
-export function createCharacter(data, isStaff = true, detail = false) {
+export function createCharacter(data, isStaff = true, detail = false, prepared) {
   const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
   const seed = [...String(data.name || data.id || 'Guest')].reduce((sum, c) => sum + c.charCodeAt(0), 0);
-  const geometry = surfaceGeometry(surfaceData(data, isStaff, detail));
+  const geometry = surfaceGeometry(prepared ?? surfaceData(data, isStaff, detail));
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   configureCharacterMaterial(material);
   const mesh = new THREE.SkinnedMesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; body.add(mesh);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { OrthographicCamera, PerspectiveCamera } from 'three';
 import { createCharacter, updateCharacter } from '../src/characters.js';
+import { createGame, expectedGuest, serialize, tick } from '../src/engine.js';
 import { portraits } from '../src/portraits.js';
 import { aimEyes } from '../src/gaze.js';
 import { surfaceData } from '../src/characterSurface.js';
@@ -11,8 +12,8 @@ function studio(t) {
   let renders = 0, stops = 0;
   const worker = { postMessage: request => requests.push(structuredClone(request)), terminate: () => stops++ };
   function send(i) {
-    const { id, person, staff } = requests[i];
-    const surface = surfaceData(person, staff, true);
+    const { id, person, staff, detail = true } = requests[i];
+    const surface = surfaceData(person, staff, detail);
     const data = structuredClone({ id, surface }, { transfer: Object.values(surface).map(a => a.buffer) });
     assert.equal(surface.position.length, 0);
     worker.onmessage({ data });
@@ -129,4 +130,62 @@ test('a paused close-up inherits the last look even if the detailed face was sti
   assert.equal(mesh.geometry, high);
   assert.equal(points.version, 2);
   assert.ok(first.some((x, i) => Math.abs(points.array[i] - x) > 0.004));
+});
+
+test('previewing a face leaves the next ticket, random draws and actual admission unchanged', () => {
+  const game = createGame(), control = createGame();
+  assert.equal(expectedGuest(createGame('empty')), null);
+  let same = 0, changed = 0, matched;
+  for (let i = 0; i < 960; ++i) {
+    const before = new Set(game.guests.map(a => a.id));
+    const forecast = expectedGuest(game);
+    assert.deepEqual(expectedGuest(game), forecast);
+    if (game.arrivalIn <= 1.75) matched ??= forecast;
+    tick(control, 0.25);
+    tick(game, 0.25);
+    const actual = game.guests.find(a => !before.has(a.id));
+    if (actual) {
+      if (forecast.id === actual.id && forecast.name === actual.name) ++same;
+      if (matched.id !== actual.id || matched.name !== actual.name) ++changed;
+    }
+    if (game.arrivalIn > 1.75) matched = null;
+  }
+  assert.ok(same > 8 && changed > 0);
+  assert.equal(serialize(game), serialize(control));
+});
+
+test('the compact arrival uses a single provisional surface and falls back if it is late', t => {
+  const { session, add, requests, send, worker, stops } = studio(t);
+  add('Staff');
+  const a = { id: 'guest-102', name: 'Avery' };
+  const b = { ...a, name: 'Drew' };
+  session.expect(a);
+  session.expect({ ...a });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].detail, false);
+  session.expect(b);
+  send(1);
+  assert.equal(session.take(a), undefined);
+  send(2);
+  assert.equal(session.take({ ...b, id: 'guest-110' }), undefined);
+  const ready = session.take(b);
+  assert.deepEqual(ready, surfaceData(b, false, false));
+  assert.equal(session.take(b), undefined);
+  const actor = createCharacter({ ...b, path: [] }, false, false, ready);
+  t.after(actor.userData.disposeCharacter);
+  assert.equal(actor.userData.mesh.geometry.attributes.position.array, ready.position);
+  assert.equal(actor.userData.mesh.morphTargetInfluences.length, 6);
+  session.expect(a);
+  assert.equal(session.take(a), undefined);
+  send(3);
+  assert.equal(session.take(a), undefined);
+  session.expect(b);
+  session.expect(null);
+  send(4);
+  assert.equal(session.take(b), undefined);
+  worker.postMessage = () => { throw Error('worker unavailable'); };
+  session.expect(b);
+  session.expect(a);
+  assert.equal(stops(), 1);
+  assert.equal(session.take(b), undefined);
 });
