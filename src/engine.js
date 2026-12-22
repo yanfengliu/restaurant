@@ -655,7 +655,7 @@ function move(game, actor, seconds, tilesPerSecond = 1.8) {
   if (!actor.path.length) return true;
   const next = actor.path[0], dx = Math.sign(next.x - actor.x), dz = Math.sign(next.z - actor.z);
   const gap = 0.6;
-  let budget = seconds * tilesPerSecond;
+  let budget = seconds * tilesPerSecond, crossingLimit = budget, passing = false;
   for (const other of [...game.guests, ...game.staff]) {
     if (other === actor || other.task === 'idle' || other.blocked || other.exitBlocked) continue;
     const x = other.x - actor.x, z = other.z - actor.z;
@@ -666,15 +666,25 @@ function move(game, actor, seconds, tilesPerSecond = 1.8) {
     if (step) {
       const ox = Math.sign(step.x - other.x), oz = Math.sign(step.z - other.z);
       const heading = dx * ox + dz * oz, crossing = -ox * x - oz * z;
-      if (heading < 0) continue;
+      if (heading < 0) {
+        if (ahead < gap && lateral === 0) passing = true;
+        continue;
+      }
       if (heading === 0 && (ahead < crossing || (ahead === crossing && actor.id < other.id))) continue;
-      // A crossing worker can stop at our waypoint to work. Leave room for
-      // their final position as well as their current one.
-      if (step.x === next.x && step.z === next.z) clearance = gap;
+      if (step.x === next.x && step.z === next.z) {
+        // Finish a head-on pass before yielding a through crossing. Otherwise
+        // the two walkers can trap each other between people waiting to turn
+        // behind them at adjacent corners. Keep work stops and queues clear.
+        if (heading === 0 && actor.path.length > 1 && other.path.length > 1) {
+          crossingLimit = Math.min(crossingLimit, Math.max(0, ahead - gap));
+          continue;
+        }
+        clearance = gap;
+      }
     }
     budget = Math.min(budget, Math.max(0, ahead - clearance));
   }
-  return followPathXZ(actor, budget, 1e-6);
+  return followPathXZ(actor, passing ? budget : Math.min(crossingLimit, budget), 1e-6);
 }
 
 // Make room for approaching traffic. A crowded aisle may require several
