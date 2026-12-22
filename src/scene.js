@@ -19,7 +19,7 @@ import { forkName, moveFork } from './cutlery.js';
 import { diningRoom } from './dining.js';
 import { fixtures as createFittings } from './fixtures.js';
 import { createRinse } from './rinse.js';
-import { basin, cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
+import { basin, cabinetSlots, hoodLift, kitchen, openRange, pass, rackPose, rackSlots } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
@@ -169,7 +169,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     for (const x of [-0.33, 0.33]) for (const z of [-0.3, 0.3]) box(group, 0.07, 0.12, 0.07, palette.black, x, 0.06, z);
   }
-  function model(type, color, connections = [], seed = 0, seats, elevation) {
+  function model(type, color, connections = [], seed = 0, seats, elevation, island = false) {
     const g = new THREE.Group();
     switch (type) {
       case 'table': dining.table(g, color, seed, seats); break;
@@ -180,7 +180,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         break;
       }
       case 'stove': case 'oven':
-        line.range(g, color && material(color, { roughness: 0.29 })); break;
+        line.range(g, color && material(color, { roughness: 0.29 }), island); break;
       case 'fridge': line.cooler(g, color && material(color, { roughness: 0.29 })); break;
       case 'counter': line.counter(g, color && material(color, { roughness: 0.29 })); break;
       case 'prep': line.prep(g, color && material(color, { roughness: 0.29 })); break;
@@ -388,15 +388,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     for(const data of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
       const facing = data.type === 'fryer' ? fryerFront(game, data)?.rotation ?? data.rotation : data.rotation;
-      ids.add(data.id); const signature = [data.type,data.x,data.z,facing,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
+      const island = (data.type === 'stove' || data.type === 'oven') && openRange(data, game.objects);
+      ids.add(data.id); const signature = [data.type,data.x,data.z,facing,island,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
       let group=objects.get(data.id);
       if(group?.userData.signature===signature) { group.userData.data = data; continue; }
       furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
       if(group) { clearChildren(group); objectLayer.remove(group); }
       const seed = Number(data.id.split('-').at(-1)) || 0;
-      group = model(data.type, data.color, connections, seed, settings.get(data.id), surfaces.get(data.id));
+      group = model(data.type, data.color, connections, seed, settings.get(data.id), surfaces.get(data.id), island);
       group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(facing);
-      group.userData={objectId:data.id,signature,data}; objectLayer.add(group); objects.set(data.id,group);
+      group.userData={objectId:data.id,signature,data,island}; objectLayer.add(group); objects.set(data.id,group);
     }
     for (const [id, group] of objects) if (!ids.has(id)) {
       clearChildren(group); objectLayer.remove(group); objects.delete(id);

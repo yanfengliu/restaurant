@@ -7,9 +7,9 @@ export const SKILLET = {
   radius: 0.193, lipY: 0.102, grip: { x: 0, y: 0.079, z: 0.38 },
 };
 
-export function skilletGrip(placement, rotationDegrees = 0) {
+export function skilletGrip(placement, rotationDegrees = 0, island = false) {
   // At the rear the warming shelf is only 20 cm behind the ring.
-  if (Math.cos(placement.yaw - rotationDegrees * Math.PI / 180) < -0.9) return 1.3;
+  if (!island && Math.cos(placement.yaw - rotationDegrees * Math.PI / 180) < -0.9) return 1.3;
   return placement.flip ? -0.925 : 0.925;
 }
 

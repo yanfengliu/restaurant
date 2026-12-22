@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FRYER } from './fryer.js';
 import { fryStation } from './fryMotion.js';
 import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
+import { skillet, skilletGrip, SKILLET } from './skillet.js';
 import { RECIPES } from './catalog.js';
 
 export const padAngle = -0.27, pencilAngle = -1.02;
@@ -124,32 +125,18 @@ function vapour(scene) {
 }
 
 export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces }) {
-  const glow = new THREE.PointLight(0xff843b, 0, 1.68, 2);
+  const glow = new THREE.PointLight(0x559bff, 0, 1.68, 2);
   const mist = vapour(scene);
   const cycle = new THREE.Color();
   const pans = new Map(), poses = new Map();
   const duration = new Map(RECIPES.map(item => [item.id, item.cookTime]));
   scene.add(glow);
-  const ember = material('#ef7a31', { emissive: '#ff510e', emissiveIntensity: 3.5, roughness: 0.36 });
-  const copper = material('#c56935', { roughness: 0.3, metalness: 0.4 });
-  const steel = palette.steel;
-  function skillet() {
-    const pan = new THREE.Group(), burner = new THREE.Group();
-    pan.add(burner);
-    const ring = addMesh(burner, new THREE.TorusGeometry(0.148, 0.017, 7, 26), ember);
-    ring.rotation.x = Math.PI / 2;
-    cyl(pan, 0.141, 0.075, copper, 0, 0.0575, 0, 28, 0.199);
-    cyl(pan, 0.175, 0.033, palette.black, 0, 0.081, 0, 28, 0.196);
-    const rim = addMesh(pan, new THREE.TorusGeometry(0.195, 0.007, 6, 28), steel, 0, 0.095, 0);
-    rim.rotation.x = Math.PI / 2;
-    const grip = new THREE.Group(); pan.add(grip);
-    grip.rotation.y = 0.97;
-    box(grip, 0.031, 0.018, 0.14, steel, 0, 0.07, 0.241);
-    softBox(grip, 0.056, 0.041, 0.214, 0.019, palette.darkwood, 0, 0.079, 0.38);
+  function station(frying) {
+    const cookware = frying ? { pan: new THREE.Group() } : skillet({ addMesh, material });
     const ingredients = new THREE.Group();
-    scene.add(pan, ingredients);
+    scene.add(cookware.pan, ingredients);
     const pose = { blade: new THREE.Vector3(), cover: new THREE.Vector3() };
-    return { pan, burner, grip, ingredients, pose, plate: new THREE.Vector3(), start: 0, end: -10 };
+    return { ...cookware, frying, ingredients, pose, plate: new THREE.Vector3(), start: 0, end: -10 };
   }
 
   function loadFood(record, recipe) {
@@ -164,10 +151,11 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     }
     const meat = recipe === 'steak';
     const g = record.ingredients;
-    cyl(g, meat ? 0.099 : 0.157, meat ? 0.03 : 0.012, material(meat ? '#703720' : '#dc9835'), 0, 0.107, 0.009, 17);
+    const contact = SKILLET.floorY + (meat ? 0.015 : 0.006);
+    cyl(g, meat ? 0.099 : 0.157, meat ? 0.03 : 0.012, material(meat ? '#703720' : '#dc9835'), 0, contact, 0.009, 17);
     for (let i = 0; i < 5; i++) {
       const piece = box(g, 0.015, 0.006, meat ? 0.15 : 0.12,
-        meat ? palette.soil : i % 2 ? palette.leaf : palette.red, 0.029 * (i - 2), meat ? 0.124 : 0.115, 0);
+        meat ? palette.soil : i % 2 ? palette.leaf : palette.red, 0.029 * (i - 2), contact + (meat ? 0.017 : 0.008), 0);
       piece.rotation.y = meat ? 0.13 : i * 1.8;
     }
   }
@@ -187,9 +175,8 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       const type = source.userData.data.type;
       if (type !== 'stove' && type !== 'fryer') continue;
       if (pans.has(id)) continue;
-      const record = skillet();
+      const record = station(type === 'fryer');
       record.source = source;
-      record.frying = type === 'fryer';
       record.pan.rotation.y = source.rotation.y;
       record.pan.position.copy(hotRing).applyQuaternion(source.quaternion).add(source.position);
       if (record.frying) {
@@ -207,8 +194,11 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       const source = record.source;
       const placement = panPlacement(source.userData.data, cook);
       record.pan.rotation.y = placement.yaw;
-      record.grip.rotation.y = placement.flip ? -0.925 : 0.925;
-      if (!record.frying) record.pan.position.copy(placement.offset).add(source.position);
+      if (!record.frying) {
+        record.grip.rotation.y = skilletGrip(placement, source.userData.data.rotation, source.userData.island);
+        record.burner.rotation.y = source.rotation.y - placement.yaw;
+        record.pan.position.copy(placement.offset).add(source.position);
+      }
       record.active = true;
       record.start = now - order.progress;
       record.end = record.start + duration.get(order.recipeId);
@@ -240,13 +230,16 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     mist.material.uniforms.clock.value = clock;
     for (const p of pans.values()) {
       p.pan.visible = !p.frying;
-      p.burner.visible = p.active;
+      if (p.jets) {
+        p.jets.visible = p.active;
+        if (p.active) p.jets.scale.y = 0.954 + 0.029 * Math.sin(clock * 22) + 0.017 * Math.cos(clock * 33.33);
+      }
       p.ingredients.visible = p.active;
       if (p.fryer?.draw(p.active, clock - p.start, p.end - clock)) moved = true;
       if (p.parts) plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose);
       if (p.active && !p.frying && !glow.intensity) {
-        glow.intensity = 0.28 + Math.sin(clock * 15) * 0.019;
-        glow.position.copy(p.pan.position); glow.position.y += 0.045;
+        glow.intensity = 0.18 * p.jets.scale.y;
+        glow.position.copy(p.pan.position); glow.position.y += SKILLET.portY + 0.008;
       }
       if (!p.active && (clock - p.end > 1.25 || p.end > clock)) continue;
       if (mist.count >= mist.instanceMatrix.count) continue;

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { ITEMS } from './catalog.js';
+import { SKILLET } from './skillet.js';
 
 const sides = [-1, 1];
 const halfPi = Math.PI / 2;
@@ -9,6 +11,15 @@ export const pass = { x: 0.18, y: 0.95, z: 0.2 };
 export const basin = { x: -0.097, y: 0.932, z: 0.053 };
 export const aerator = { x: basin.x, y: 1.199, z: 0.027 };
 export const hotRing = { x: -0.213, y: 0.932, z: 0.218 };
+
+// A wall range may carry a high shelf. Keep the same oven and grates,
+// but leave a two-sided island open where a chef could stand behind it.
+export function openRange(station, objects) {
+  const angle = (station.rotation || 0) * Math.PI / 180;
+  const x = station.x - Math.round(Math.sin(angle)), z = station.z - Math.round(Math.cos(angle));
+  return x >= 0 && z >= 0 && x < 24 && z < 24 &&
+    !objects.some(o => o.x === x && o.z === z && ITEMS[o.type].solid);
+}
 
 export function panPlacement(station, cook) {
   const yaw = Math.atan2(cook.x - station.x, cook.z - station.z);
@@ -40,7 +51,8 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose) {
   heel.position.copy(plate);
   heel.position.x -= dx; heel.position.z -= dz;
   patty.position.copy(pan);
-  patty.position.y += 0.057;
+  // The underside of the patty is 46 mm above the plate at full size.
+  patty.position.y += SKILLET.floorY - 0.9 * 0.046;
   patty.position.lerp(heel.position, lift);
   patty.position.y += 0.151 * Math.sin(lift * Math.PI);
   top.position.copy(heel.position);
@@ -242,7 +254,7 @@ export function kitchen({ material, painted, palette: p, box, softBox, cyl, craf
     for (let i = -2; i <= 2; i++) box(g, 0.034, 0.005, 0.005, p.brass, x + i * 0.043, y - 0.01, z + 0.2);
   }
 
-  function range(g, enamel = lacquer) {
+  function range(g, enamel = lacquer, island = false) {
     legs(g);
     slab(g, 0.919, 0.701, 0.797, 0.036, 0.012, enamel, 0, 0.478, -0.009);
     slab(g, 0.924, 0.046, 0.807, 0.035, 0.007, pressed, 0, 0.149, -0.005);
@@ -268,6 +280,10 @@ export function kitchen({ material, painted, palette: p, box, softBox, cyl, craf
     ironwork(g, 0.204, -0.188, 0.15);
     ironwork(g, -0.213, -0.188, 0.137);
     landing(g, 0.885);
+    if (island) {
+      box(g, 0.939, 0.011, 0.027, chrome, 0, 0.877, -0.432);
+      return g;
+    }
     softBox(g, 0.933, 0.498, 0.041, 0.012, pressed, 0, 1.117, -0.409);
     // A shallow, braced warming shelf. A dark seam below the rolled edge
     // keeps the metal readable against both plaster and glass.

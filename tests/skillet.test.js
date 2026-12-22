@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { kitchen, panPlacement, pass } from '../src/kitchen.js';
+import { kitchen, openRange, panPlacement, pass } from '../src/kitchen.js';
 import { SKILLET, skillet, skilletGrip } from '../src/skillet.js';
 import { workbench } from './fixtures/bench.js';
 
@@ -172,4 +172,34 @@ test('one lightweight skillet uses only owner-managed geometry and materials', (
     cleanup.forEach(fn => fn());
   }
   assert.equal(released.size, resources.size);
+});
+
+test('an open service aisle replaces the backboard with a low island rail', t => {
+  const tools = workbench(t);
+  const { pan, grip, burner } = skillet(tools);
+  const range = kitchen(tools).range(new THREE.Group(), undefined, true);
+  const boxes = range.getObjectsByProperty('isMesh', true).map(mesh => new Box3().setFromObject(mesh, true))
+    .filter(box => box.max.y > 0.939 && box.min.y < 1.04);
+  assert.ok(new Box3().setFromObject(range, true).max.y < 0.971);
+  for (const rotation of [0, 90, 180, 270]) {
+    const stove = { type: 'stove', x: 10, z: 10, rotation };
+    const a = rotation * Math.PI / 180;
+    const back = { x: stove.x - Math.round(Math.sin(a)), z: stove.z - Math.round(Math.cos(a)) };
+    assert.equal(openRange(stove, [stove]), true);
+    assert.equal(openRange(stove, [stove, { ...back, type: 'wall' }]), false);
+    assert.equal(openRange(stove, [stove, { ...back, type: 'door' }]), true);
+    range.rotation.y = a;
+    range.updateMatrixWorld();
+    const placement = panPlacement(stove, back);
+    pan.position.copy(placement.offset);
+    pan.rotation.y = placement.yaw;
+    grip.rotation.y = skilletGrip(placement, rotation, true);
+    burner.rotation.y = a - placement.yaw;
+    near(grip.rotation.y, 0.925);
+    pan.updateMatrixWorld();
+    const { min, max } = new Box3().setFromObject(pan, true);
+    assert.ok(Math.max(-min.x, -min.z, max.x, max.z) < 0.49);
+    checkClearance(pan, range, boxes);
+  }
+  assert.equal(openRange({ x: 7, z: 0, rotation: 0 }, []), false);
 });
