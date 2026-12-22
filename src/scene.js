@@ -16,7 +16,7 @@ import { createRinse } from './rinse.js';
 import { basin, cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
-import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
+import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { WASH_SECONDS } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -557,14 +557,17 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     rinse.draw(fraction);
     // Compute paths first so every pair uses positions from the same frame.
     for (let i = 0; i < actors.length; i++) {
-      const u = actors[i].userData, stride = sampleStride(u.track, fraction, u.stride);
+      const u = actors[i].userData, stride = sampleStride(u.track, fraction, u.stride, u.plan);
       for (let j = 0; j < i; j++) passOnRight(stride, actors[j].userData.stride);
     }
     for (const group of actors) {
       const u = group.userData;
-      const reset = Boolean(u.resetPlacement);
-      const plan = choreograph(u, group.rotation.y, time, fraction, dt, reset);
-      const { x, z, heading, moving, seated, tableDistance, service } = plan;
+      u.frame = choreograph(u, group.rotation.y, time, fraction, dt, Boolean(u.resetPlacement));
+    }
+    if (!paused && dt > 0) separateWalkers(actors);
+    for (const group of actors) {
+      const u = group.userData, reset = Boolean(u.resetPlacement);
+      const { x, z, heading, moving, seated, tableDistance, service } = u.frame;
       if (u.isStaff) service.plating = hearth.pose(u.data.id);
       const placement = updateCharacterPlacement(group, {
         x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,

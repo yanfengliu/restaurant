@@ -581,8 +581,31 @@ export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused =
   if (snap || interpolated) {
     // Leave enough time to round a chair and clear the backrest. This also
     // bounds the lateral acceleration from a late aisle reservation.
-    const limit = group.userData.isStaff ? 2.75 : 2.15;
-    const ratio = snap || !remaining ? 1 : Math.min(limit * dt / remaining, 1);
+    const u = group.userData;
+    const limit = u.isStaff ? 2.75 : 2.15;
+    let ratio = snap || !remaining ? 1 : Math.min(limit * dt / remaining, 1);
+    if (snap) {
+      u.motion.paceX = u.motion.paceZ = u.motion.pivotPause = 0;
+    } else if (dt > 0) {
+      const vx = u.motion.paceX || 0, vz = u.motion.paceZ || 0;
+      const prior = remaining > 0 ? (dx * vx + dz * vz) / remaining : 0;
+      // Plant the foot before a reversal. Keep the original contact
+      // timing for the final approach to a work surface or chair.
+      if (prior < -0.05 && u.frame?.moving && !u.frame.seated && !u.frame.service.chairGrip &&
+          !u.frame.service.touch && !u.frame.service.clearSeat && (u.stride.inTransit || u.data.task === 'idle')) {
+        u.motion.pivotPause = Math.min(0.08, -prior / 26);
+      }
+      if (u.motion.pivotPause > 0) {
+        if (u.frame?.moving && !u.frame.service.touch && !u.frame.service.chairGrip) {
+          // Average the remaining step length across the whole frame.
+          const t = Math.min(dt, u.motion.pivotPause);
+          ratio *= 1 - t / dt;
+        }
+        u.motion.pivotPause = Math.max(0, u.motion.pivotPause - dt);
+      }
+      u.motion.paceX = dx * ratio / dt;
+      u.motion.paceZ = dz * ratio / dt;
+    }
     group.position.set(before.x + dx * ratio, y, before.z + dz * ratio);
   }
   else {

@@ -9,10 +9,12 @@ const angleGap = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - fro
 // references to a mutable actor. Edits and new saves reconcile immediately.
 export function sampleRoute(track, actor, elapsed, reset = false) {
   const x = actor.x + 0.5, z = actor.z + 0.5;
+  const inTransit = Boolean(actor.path?.length && !actor.blocked && !actor.exitBlocked);
   if (!track || reset || elapsed < track.time || elapsed > track.time + 0.5 ||
       (elapsed === track.time && (x !== track.x || z !== track.z))) {
-    return { x, z, fromX: x, fromZ: z, time: elapsed, span: 0 };
+    return { x, z, fromX: x, fromZ: z, time: elapsed, span: 0, inTransit };
   }
+  track.inTransit = inTransit;
   if (elapsed !== track.time) {
     track.fromX = track.x; track.fromZ = track.z;
     track.span = elapsed - track.time;
@@ -21,12 +23,16 @@ export function sampleRoute(track, actor, elapsed, reset = false) {
   return track;
 }
 
-export function sampleStride(track, remainder, out) {
+export function sampleStride(track, remainder, out, plan) {
   const t = track.span ? clamp(remainder / track.span, 0, 1) : 1;
   const dx = track.x - track.fromX, dz = track.z - track.fromZ;
   out.x = track.fromX + dx * t; out.z = track.fromZ + dz * t;
   const distance = Math.hypot(dx, dz);
   out.moving = distance > 0.0001;
+  out.inTransit = track.inTransit;
+  out.reaching = plan?.look?.type === 'table' ? plan.dish : null;
+  out.legX = dx; out.legZ = dz;
+  out.endX = track.x; out.endZ = track.z;
   out.dx = distance ? dx / distance : 0;
   out.dz = distance ? dz / distance : 0;
   out.offsetX = 0; out.offsetZ = 0;
@@ -36,16 +42,50 @@ export function sampleStride(track, remainder, out) {
 // Opposite traffic in a single-tile aisle shares the lane. Move right in
 // each actor's local frame, easing in and out over an approach of one metre.
 export function passOnRight(a, b) {
-  if (!a.moving && !b.moving) return;
+  const x = a.x - b.x, z = a.z - b.z, d2 = x * x + z * z;
+  if (d2 > 1.1 ** 2) return;
+  if (!a.moving && !b.moving) {
+    // If a pass stalls at a counter, only a person still in transit can
+    // step back. Keep the person at work within reach of their station.
+    if (!a.inTransit && !b.inTransit) return;
+    if (d2 >= 0.25 || d2 < 1e-8) return;
+    const d = Math.sqrt(d2);
+    const n = (0.5 - d) / d * (a.inTransit && b.inTransit ? 0.5 : 1);
+    if (a.inTransit) { a.offsetX += x * n; a.offsetZ += z * n; }
+    if (b.inTransit) { b.offsetX -= x * n; b.offsetZ -= z * n; }
+    return;
+  }
   const dot = a.dx * b.dx + a.dz * b.dz;
-  if (a.moving && b.moving && dot > -0.4) return;
-  const vx = b.x - a.x, vz = b.z - a.z;
-  const distance = Math.hypot(vx, vz);
-  if (distance > 1.1) return;
+  if (a.moving && b.moving && dot > -0.4) {
+    // Two walkers crossing an aisle can each take half a sidestep.
+    // Preserve the approach to a seat or a handoff.
+    if (!a.inTransit || !b.inTransit || dot > 0.65 || d2 >= 1) return;
+    // Only yield when this pair of actual leg segments intersects the
+    // clearance radius. Extrapolating through the next turn causes swerves.
+    const dx = a.legX - b.legX, dz = a.legZ - b.legZ, span2 = dx * dx + dz * dz;
+    if (span2 < 1e-8) return;
+    const ex = a.endX - b.endX, ez = a.endZ - b.endZ;
+    const t = clamp((ex * dx + ez * dz) / span2, 0, 1);
+    if ((ex - t * dx) ** 2 + (ez - t * dz) ** 2 >= 0.36 ** 2) return;
+    const d = Math.sqrt(d2), span = Math.sqrt(span2);
+    const nx = dz / span, nz = -dx / span, gap = ex * nx + ez * nz;
+    const n = 0.5 * (0.5 - Math.abs(gap)) * smooth(1 - d, 0, 0.7) * (gap < -1e-6 ? -1 : 1);
+    a.offsetX += nx * n; a.offsetZ += nz * n;
+    b.offsetX -= nx * n; b.offsetZ -= nz * n;
+    return;
+  }
+  const vx = -x, vz = -z, distance = Math.hypot(x, z);
   const lateral = a.moving ? a.dz * vx - a.dx * vz : b.dx * vz - b.dz * vx;
   if (Math.abs(lateral) > 0.55) return;
   const amount = smooth(1.1 - distance, 0, 0.83) * (1 - Math.abs(lateral) / 0.55);
-  const offset = (a.moving && b.moving ? 0.27 : 0.36) * amount * (lateral > 0.05 ? -1 : 1);
+  // Walk behind someone leaning over a table. The approach begins
+  // while the staff member still has both feet in the middle of the aisle.
+  const hand = !a.moving ? a.reaching : !b.moving ? b.reaching : null;
+  const lean = !hand ? 0 : a.moving
+    ? a.dz * (hand.x - b.x) - a.dx * (hand.z - b.z)
+    : b.dz * (hand.x - a.x) - b.dx * (hand.z - a.z);
+  const side = Math.abs(lateral) < 0.15 && Math.abs(lean) > 0.36 ? lean : lateral;
+  const offset = (a.moving && b.moving ? 0.27 : 0.36) * amount * (side > 0.05 ? -1 : 1);
   for (const person of [a, b]) {
     if (!person.moving) continue;
     person.offsetX += offset * person.dz;
@@ -162,6 +202,18 @@ export function servicePlan(game, actor, findObject, findWare) {
     };
     if (!walkable(1) && walkable(-1)) side = -1;
     plan.seat = { x: chair.x + 0.5, z: chair.z + 0.5, fx, fz, side };
+    if ((actor.state === 'leaving' || actor.state === 'toilet') && actor.timer < 0.75) {
+      // Back out on the free shoulder when a busser has already
+      // stepped up to lift the dish on the other side of this chair.
+      const busser = game.staff.find(s => (s.task === 'dish-collect' || s.task === 'machine-collect') &&
+        s.taskTarget === table.id && !s.path.length && !s.blocked && Math.abs(s.x - chair.x) + Math.abs(s.z - chair.z) === 1);
+      if (busser) {
+        const exit = (busser.z - chair.z) * fx - (busser.x - chair.x) * fz;
+        const x = chair.x + exit * fz, z = chair.z - exit * fx;
+        const occupied = p => Math.abs(p.x - x) + Math.abs(p.z - z) < 0.75;
+        if (exit && walkable(exit) && !game.staff.some(occupied) && !game.guests.some(occupied)) plan.seat.exit = exit;
+      }
+    }
     if (!['waiting', 'ordered', 'eating'].includes(actor.state)) return plan;
     plan.seated = true;
     plan.look = table;
@@ -255,7 +307,7 @@ export function approachSeat(u, step, time, reset) {
   if (reset) {
     u.arriving = coming;
     u.lane = null;
-    u.exitSide = null;
+    u.exitSide = null; u.roundBusser = false;
   }
   if (coming) u.arriving = true;
   if (departing && (range > 1.22 || time > 1.2)) return step;
@@ -268,7 +320,10 @@ export function approachSeat(u, step, time, reset) {
     // A route can leave through a different shoulder from the arrival.
     const dx = (u.data.path[0]?.x ?? u.data.x) + 0.5 - seat.x;
     const dz = (u.data.path[0]?.z ?? u.data.z) + 0.5 - seat.z;
-    u.exitSide ??= Math.sign(sx * dx + sz * dz) || side;
+    if (!u.exitSide) {
+      u.roundBusser = Boolean(seat.exit && sx * dx + sz * dz === 0);
+      u.exitSide = Math.sign(sx * dx + sz * dz) || seat.exit || side;
+    }
     side = u.exitSide;
   }
   const approach = coming || (waiting && u.arriving && time < 1.46);
@@ -286,10 +341,13 @@ export function approachSeat(u, step, time, reset) {
   const slide = 0.197 * pull;
   const offset = chairInset + 0.324 * stand - slide;
   const bend = 1 - smooth(range, 0.245, 0.925);
-  const lane = departing ? 1 - smooth(time, 0.455, 0.936) : squeeze;
+  // When taking the long way around a busser, start moving back once
+  // the chair finishes sliding out. Leave time to rejoin the aisle.
+  const lead = u.roundBusser ? 0.455 - 0.228 : 0;
+  const lane = departing ? 1 - smooth(time + lead, 0.455, 0.936) : squeeze;
   // A route back out through the same gap must keep its lateral
   // clearance until the body passes the rear stile, even at a slow turn.
-  const clear = departing && z < 0 ? 1 - smooth(time, 0.81, 1.123) : lane;
+  const clear = departing && z < 0 ? 1 - smooth(time + lead, 0.81, 1.123) : lane;
   const lateral = x + (aisle - x) * clear;
   const forward = departing ? z + (offset - z) * lane : z + offset * bend;
   step.x = seat.x + sx * lateral + fx * forward + u.stride.offsetX * (1 - lane);
@@ -303,13 +361,13 @@ export function approachSeat(u, step, time, reset) {
   step.service.chairSlide = slide;
   step.service.clearSeat = departing ? 1 - smooth(time, 0.31, 0.51)
     : approach ? smooth(phase, 0.157, 0.43) * (1 - smooth(phase, 0.75, 1.0)) : 0;
-  if ((approach && phase > -0.46 && phase < 0.31) || (departing && time > 0.34 && time < 1)) {
+  if ((approach && phase > -0.46 && phase < 0.31) || (departing && time + lead > 0.34 && time + lead < 1)) {
     const z = chairInset - slide - 0.19;
     step.service.chairGrip = {
       x: seat.x + fx * z + sx * side * 0.238,
       z: seat.z + fz * z + sz * side * 0.238,
       side: side > 0 ? 'L' : 'R',
-      weight: departing ? smooth(time, 0.34, 0.53) * (1 - smooth(time, 0.79, 0.976))
+      weight: departing ? smooth(time + lead, 0.34, 0.53) * (1 - smooth(time + lead, 0.79, 0.976))
         : smooth(phase, -0.46, -0.135) * (1 - smooth(phase, 0.07, 0.31)),
     };
   }
@@ -407,9 +465,49 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const passZ = clamp(s.offsetZ, -0.345, 0.345);
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
-    seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
+    seated, tableDistance: plan.tableDistance, moving: (s.moving || (s.inTransit && (passX !== 0 || passZ !== 0))) && !seated,
     service: { clock, progress, gaze, conversation,
       receiving: action === 'accept' ? plan.waiter.timer + fraction : undefined,
       action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, edgeGrip: plan.edgeGrip, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
+}
+
+
+
+// Passing lanes use the route. A delayed shoulder turn can bring the
+// animated bodies closer again. Project only the closing motion onto
+// their current separation axis, leaving hands and seated guests pinned.
+function freeToMove(u) {
+  const p = u.frame;
+  if (u.data.task === 'idle') return true;
+  if (!u.stride.inTransit || p.seated || p.service.chairGrip || p.service.touch || p.service.clearSeat) return false;
+  const end = u.plan.arrival;
+  return !end || (end.x - p.x) ** 2 + (end.z - p.z) ** 2 > 0.85 ** 2;
+}
+
+function yieldStep(u, dx, dz) {
+  const p = u.frame, s = u.stride;
+  p.x += clamp(dx, Math.min(0, s.x - 0.345 - p.x), Math.max(0, s.x + 0.345 - p.x));
+  p.z += clamp(dz, Math.min(0, s.z - 0.345 - p.z), Math.max(0, s.z + 0.345 - p.z));
+}
+
+export function separateWalkers(actors) {
+  for (let i = 1; i < actors.length; i++) {
+    const a = actors[i], u = a.userData, p = u.frame;
+    if (u.resetPlacement) continue;
+    for (let j = 0; j < i; j++) {
+      const b = actors[j], v = b.userData, q = v.frame;
+      const dx = a.position.x - b.position.x, dz = a.position.z - b.position.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= 0.71 ** 2 || d2 < 0.00001 || v.resetPlacement) continue;
+      const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
+      const gap = (p.x - q.x) * nx + (p.z - q.z) * nz;
+      if (gap > 0.46) continue;
+      const wa = freeToMove(u), wb = freeToMove(v);
+      if (!wa && !wb) continue;
+      const push = Math.min(0.32, (0.46 - gap) / (wa && wb ? 2 : 1)) * smooth(0.71 - d, 0, 0.25);
+      if (wa) yieldStep(u, nx * push, nz * push);
+      if (wb) yieldStep(v, -nx * push, -nz * push);
+    }
+  }
 }
