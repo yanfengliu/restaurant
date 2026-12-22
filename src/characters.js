@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { dressCharacter } from './wardrobe.js';
+import { dressCharacter, configureCharacterMaterial } from './wardrobe.js';
 import asset from './assets/character.json' with { type: 'json' };
 
 const clamp = THREE.MathUtils.clamp;
@@ -49,10 +49,15 @@ export function createCharacter(data, isStaff = true) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(outfit.colors, 3));
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(outfit.skinIndex, 4));
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(outfit.skinWeight, 4));
+  geometry.setAttribute('finish', new THREE.BufferAttribute(outfit.finish, 3));
   geometry.setIndex(outfit.indices);
   geometry.morphTargetsRelative = true;
-  geometry.morphAttributes.position = [new THREE.Float32BufferAttribute(outfit.blink, 3)];
+  geometry.morphAttributes.position = [
+    new THREE.Float32BufferAttribute(outfit.blink, 3),
+    new THREE.BufferAttribute(outfit.jaw, 3),
+  ];
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  configureCharacterMaterial(material);
   const mesh = new THREE.SkinnedMesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; body.add(mesh);
   const bones = asset.bones.map((bone, i) => {
     const result = new THREE.Bone(); result.name = bone.name;
@@ -192,7 +197,7 @@ function groundCharacter(group, support) {
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
 const rimDistance = 0.157, rimRise = 0.054;
-const mouthInHead = new THREE.Vector3(0, 1.537, 0.116).applyMatrix4(rest[names.head].world.clone().invert());
+const mouthInHead = new THREE.Vector3(0, 1.536, 0.109).applyMatrix4(rest[names.head].world.clone().invert());
 const smooth = THREE.MathUtils.smoothstep;
 
 function reach(group, side, weight, point, normal, direction) {
@@ -205,6 +210,20 @@ function reach(group, side, weight, point, normal, direction) {
     arm.forEach((bone, index) => bone.quaternion.slerp(relaxed[index], 1 - weight));
     arm[0].updateWorldMatrix(false, true);
   }
+}
+
+// Speech keys come from the two-person exchange. For a meal, open ahead
+// of contact, close on the food and chew as the hands lower. The motion
+// ends before the next reach, even for a particularly quick diner.
+export function articulation(service, bitePhase, weight) {
+  const reply = service.conversation;
+  if (reply) return reply.words;
+  if (!service.meal) return 0;
+  const open = smooth(bitePhase, 0.334, 0.435) - smooth(bitePhase, 0.479, 0.551);
+  const chewing = smooth(bitePhase, 0.547, 0.595) - smooth(bitePhase, 0.86, 0.97);
+  const angle = (bitePhase - 0.555) * service.meal.interval * 11.65;
+  const amount = 0.25 + 0.17 * Math.sin(angle + 0.22 * Math.sin(angle));
+  return weight * ((service.action === 'sandwich' ? 0.97 : 0.71) * open + amount * chewing);
 }
 
 function serviceArms(group, heading, forward, distance, service) {
@@ -540,6 +559,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const phase = motion.cycle * Math.PI * 2, stride = motion.walk * (1 - motion.seated);
   const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
   const washing = service?.basin ? motion.actionWeight : 0;
+  const reply = service?.conversation;
   const working = ['cook', 'prep', 'clean'].includes(motion.gesture) ? motion.actionWeight : 0.31 * washing;
   const finishing = (service?.plating?.lean || 0) * working;
   const dining = service?.meal;
@@ -569,12 +589,21 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
-    const glance = (service.gaze || 0) + restLook * (working ? 0.07 : 0.29);
-    turn(bones.neck, clamp(glance, -0.64, 0.64), up);
+    const desired = service.gaze || 0;
+    motion.gaze = initial ? desired : THREE.MathUtils.lerp(motion.gaze || 0, desired, 1 - Math.exp(-dt * 9.4));
+    const glance = motion.gaze + restLook * (working || reply || dining ? 0.028 : 0.159);
+    const shoulder = clamp(glance, -1, 1) * (working > 0.02 || motion.touch > 0.02 || motion.carry > 0.02 ? 0 : motion.seated ? 0.154 : 0.11);
+    turn(bones.chest, shoulder, up);
+    turn(bones.neck, clamp(glance - shoulder, -0.78, 0.78), up);
+    const note = motion.gesture === 'write' ? motion.actionWeight * (0.271 - 0.12 * (reply?.attention || 0)) : 0;
+    const listen = reply && !reply.server ? reply.attention : 0;
+    const read = motion.gesture === 'menu' && !reply ? motion.actionWeight * 0.149 : 0;
     turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
-      0.078 * lift + 0.04 * Math.sin(clock * 2.7 + u.seed) + (motion.gesture === 'write' ? 0.24 * motion.actionWeight : 0));
+      0.078 * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read +
+      0.085 * (reply?.nod || 0) - 0.365 * listen);
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
     u.mesh.morphTargetInfluences[0] = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
+    u.mesh.morphTargetInfluences[1] = articulation(service, bitePhase, motion.actionWeight);
   }
   for (const [side, sign] of [['L', -1], ['R', 1]]) {
     const arm = bones['upperArm' + side];

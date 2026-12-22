@@ -92,6 +92,60 @@ export function placeSandwich(meal, plate, diner) {
   meal.position.sub(middle.multiplyScalar(scale).applyQuaternion(meal.quaternion));
 }
 
+// A person off duty for a moment still watches the room. Visits and
+// colleagues give the eyes a real subject without reserving work or
+// drawing from the engine's random stream.
+function watchRoom(game, actor, findObject) {
+  const p = actor.priorities;
+  if (!p) return null;
+  let choice, best = -Infinity;
+  function notice(other, interest) {
+    if (!other || other === actor) return;
+    const d = Math.hypot(other.x - actor.x, other.z - actor.z);
+    if (d < 0.2 || d > 10) return;
+    const score = interest - d * 0.37;
+    if (score > best) { best = score; choice = other; }
+  }
+  if (p.serving !== 'off') {
+    for (const guest of game.guests) {
+      notice(guest, guest.state === 'waiting' ? 9 : guest.state === 'arriving' ? 7 : guest.state === 'ordered' ? 4 : 2);
+    }
+    for (const order of game.orders) {
+      if (order.state === 'ready' || order.state === 'cooking') notice(findObject(order.sourceId), order.state === 'ready' ? 10 : 6);
+    }
+  }
+  if (p.cooking !== 'off') {
+    for (const order of game.orders) {
+      if (order.state === 'ready') notice(findObject(order.sourceId), 7);
+    }
+    for (const guest of game.guests) if (guest.state === 'waiting' || guest.state === 'ordered') notice(guest, 5);
+  }
+  if (p.dishwashing !== 'off') {
+    for (const guest of game.guests) if (guest.state === 'eating') {
+      notice(guest, 3 + 4 * guest.timer / Math.max(1, guest.mealTime));
+    }
+    for (const unit of game.supplies?.ware ?? []) {
+      if (unit.state === 'dirty') notice(findObject(unit.locationId), 9);
+      if (unit.state === 'rackWashing') notice(findObject(unit.dishwasherId), 7);
+    }
+  }
+  for (const worker of game.staff) notice(worker, worker.task === 'idle' ? 0.3 : 2.6);
+  return choice;
+}
+
+// The order takes 1.5 seconds including the last approach step. Alternate
+// the guest's request and the server's acknowledgment on this common clock.
+export function exchange(timer, server) {
+  const pulse = (start, peak, end) => smooth(timer, start, peak) - smooth(timer, peak, end);
+  const words = server ? 0.28 * pulse(0.285, 0.364, 0.474) + 0.39 * pulse(1.206, 1.28, 1.357)
+      + 0.27 * pulse(1.331, 1.39, 1.478)
+    : 0.44 * pulse(0.507, 0.6, 0.733) + 0.28 * pulse(0.698, 0.743, 0.842)
+      + 0.58 * pulse(0.852, 0.964, 1.08) + 0.26 * pulse(1.055, 1.105, 1.189);
+  const nod = server ? pulse(1.178, 1.303, 1.49) : pulse(0.475, 0.675, 0.956);
+  const attention = smooth(timer, 0.21, 0.48) - smooth(timer, 1.33, 1.52);
+  return { words, nod, attention, server };
+}
+
 export function servicePlan(game, actor, findObject, findWare) {
   const plan = { action: '', seated: false, tableDistance: 1 };
   const atRest = !actor.path.length && !actor.blocked;
@@ -119,9 +173,11 @@ export function servicePlan(game, actor, findObject, findWare) {
     }
     plan.waiter = game.staff.find(s => s.guestId === actor.id && !s.path.length && !s.blocked);
     if (plan.waiter?.task === 'serving') plan.action = 'accept';
+    if (plan.waiter?.task === 'taking-order') plan.exchange = plan.waiter;
     return plan;
   }
   if (!atRest || actor.task === 'idle') {
+    if (actor.task === 'idle' && atRest) plan.watch = watchRoom(game, actor, findObject);
     // Start turning the head and shoulders on approach. The path remains the
     // engine's. A server can see where to put a plate before reaching a seat.
     if (actor.path.length && !actor.blocked) {
@@ -149,7 +205,7 @@ export function servicePlan(game, actor, findObject, findWare) {
       }
       break;
     case 'taking-order':
-      plan.look = guest; plan.action = 'write';
+      plan.look = guest; plan.action = 'write'; plan.exchange = actor;
       break;
     case 'cleaning': plan.action = 'clean'; break;
     case 'dish-wash':
@@ -273,6 +329,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const seated = plan.seated && resting;
   const progress = data.timer + fraction;
   const action = resting ? plan.action : '';
+  const conversation = plan.exchange && exchange(plan.exchange.timer + fraction, Boolean(data.role));
   const sink = plan.look?.type === 'sink' && Boolean(plan.dish);
   const washing = action === 'wash' && plan.dish;
   let yaw = direction, touch = 0, stepX = 0, stepZ = 0, handoff = null, gaze = 0, brace = null, corner = false;
@@ -313,8 +370,16 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     yaw += angleGap(goal, yaw) * (1 - smooth(pace, 0.005, lookAhead));
     if (plan.waiter) {
       const look = Math.atan2(plan.waiter.x - data.x, plan.waiter.z - data.z);
-      gaze = clamp(angleGap(look, yaw), -0.62, 0.62);
+      gaze = clamp(angleGap(look, yaw), -1.018, 1.018);
     } else gaze = clamp(angleGap(goal, heading), -0.42, 0.42);
+  } else if (plan.watch && resting) {
+    const look = Math.atan2(plan.watch.x - data.x, plan.watch.z - data.z);
+    const turn = angleGap(look, heading);
+    // Look first. An idle employee lets their shoulders follow a large
+    // turn, retaining some interest in the original station.
+    u.observing = reset ? 0 : (u.observing || 0) + dt;
+    gaze = clamp(turn, -0.86, 0.86) * smooth(u.observing, 0.12, 0.47);
+    yaw = heading + Math.sign(turn) * Math.max(0, Math.abs(turn) - 0.42) * smooth(u.observing, 0.5, 1.53);
   } else if (plan.arrival) {
     const a = plan.arrival;
     const distance = Math.hypot(a.x - s.x, a.z - s.z);
@@ -326,6 +391,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     const approach = Math.atan2(next.x - data.x, next.z - data.z);
     gaze = clamp(angleGap(approach, direction), -0.31, 0.31);
   }
+  if (!plan.watch || !resting) u.observing = 0;
   if (plan.dish || reset) {
     u.stepX = stepX; u.stepZ = stepZ; u.release = 0;
   } else {
@@ -339,6 +405,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
+    service: { clock, progress, gaze, conversation, action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }

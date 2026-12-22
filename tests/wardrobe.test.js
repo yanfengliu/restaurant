@@ -24,11 +24,12 @@ test('a recruit keeps the same portrait, clothing and face after hiring, reassig
   assert.equal(appearanceKey(candidate, true), appearanceKey(employee, true));
   inspect(candidate, true, a => inspect(employee, true, b => {
     assert.deepEqual(a.index.array, b.index.array);
-    for (const name of ['position', 'normal', 'color', 'skinIndex', 'skinWeight']) {
+    for (const name of ['position', 'normal', 'color', 'skinIndex', 'skinWeight', 'finish']) {
       assert.notEqual(a.attributes[name].array, b.attributes[name].array);
       assert.deepEqual(a.attributes[name].array, b.attributes[name].array);
     }
     assert.deepEqual(a.morphAttributes.position[0].array, b.morphAttributes.position[0].array);
+    assert.deepEqual(a.morphAttributes.position[1].array, b.morphAttributes.position[1].array);
   }));
 });
 
@@ -172,4 +173,71 @@ test('separate fingertips follow both hands and stay below the serving surface o
       assert.equal(count, 4);
     }
   });
+});
+
+test('speaking and chewing move the lips, chin and cheeks independently of the eye blink', () => {
+  const { staff, candidates } = createGame();
+  const a = new Vector3(), b = new Vector3(), c = new Vector3(), delta = new Vector3();
+  for (const person of [...staff, ...candidates, { id: 'guest-103', name: 'Riley' }]) {
+    inspect(person, !!person.skills, (geometry, { userData: { mesh } }) => {
+      const { position, skinIndex } = geometry.attributes;
+      const [blink, jaw] = geometry.morphAttributes.position;
+      assert.equal(jaw.itemSize, 3);
+      assert.equal(jaw.count, position.count);
+      assert.ok(jaw.array instanceof Float32Array);
+      assert.ok(jaw.array.subarray(0, 3 * characterMetrics.baseCompiledVertices).every(x => !x));
+      const regions = new Set();
+      for (let i = 0; i < jaw.count; i++) {
+        const length = delta.fromBufferAttribute(jaw, i).length();
+        assert.ok(length < 0.021, 'bounded deformation in metres');
+        if (!length) continue;
+        const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+        assert.ok(y >= 1.47 && y < 1.563 && z > 0);
+        assert.equal(mesh.skeleton.bones[skinIndex.getX(i)].name, 'head');
+        assert.equal(a.fromBufferAttribute(blink, i).lengthSq(), 0);
+        if (Math.abs(x) < 0.008 && y > 1.529 && z > 0.105) {
+          if (delta.y < -0.013) regions.add('lower lip');
+          if (delta.y > 0.0004) regions.add('upper lip');
+        }
+        if (y < 1.505 && delta.y < -0.012 && delta.z < -0.003) regions.add('chin');
+        if (Math.abs(x) > 0.043 && y > 1.522 && Math.abs(delta.x) > 0.0003) {
+          regions.add(x < 0 ? 'left cheek' : 'right cheek');
+        }
+      }
+      assert.deepEqual(regions, new Set(['upper lip', 'lower lip', 'chin', 'left cheek', 'right cheek']));
+      const moved = (v, i, amount) => v.fromBufferAttribute(position, i)
+        .addScaledVector(delta.fromBufferAttribute(jaw, i), amount);
+      for (let i = 3 * characterMetrics.baseTriangles; i < geometry.index.count; i += 3) {
+        const ia = geometry.index.getX(i), ib = geometry.index.getX(i + 1), ic = geometry.index.getX(i + 2);
+        if (!jaw.getY(ia) && !jaw.getY(ib) && !jaw.getY(ic)) continue;
+        for (const progress of [0.25, 0.5, 0.75, 1]) {
+          moved(a, ia, progress);
+          moved(b, ib, progress).sub(a);
+          moved(c, ic, progress).sub(a);
+          assert.ok(b.cross(c).lengthSq() > 1e-18, 'nondegenerate facial detail throughout a bite');
+        }
+      }
+    });
+  }
+});
+
+test('one material carries varied finishes on every vertex, including skin, hair, stubble, eyes and brass', () => {
+  let cornea = false, cloth = false, metal = false, shaved = false, locks = false;
+  for (const person of createGame().staff) inspect(person, true, geometry => {
+    const { finish, position } = geometry.attributes;
+    assert.equal(finish.itemSize, 3);
+    assert.equal(finish.count, position.count);
+    assert.ok(finish.array instanceof Float32Array);
+    for (let i = 0; i < position.count; i++) {
+      const roughness = finish.getX(i), metalness = finish.getY(i), fiber = finish.getZ(i);
+      assert.ok(roughness >= 0.15 && roughness <= 1 && metalness >= 0 && metalness <= 1);
+      assert.ok(Number.isFinite(fiber) && fiber >= -1);
+      if (roughness < 0.23 && position.getY(i) > 1.58) cornea = true;
+      if (roughness > 0.8 && position.getY(i) < 1.39) cloth = true;
+      if (metalness > 0.5) metal = true;
+      if (fiber < -0.3) shaved = true;
+      if (fiber > 0 && position.getY(i) > 1.65) locks = true;
+    }
+  });
+  assert.ok(cornea && cloth && metal && shaved && locks);
 });
