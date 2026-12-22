@@ -5,6 +5,7 @@ import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { skillet, skilletGrip, SKILLET } from './skillet.js';
 import { plateEntree } from './panTransfer.js';
 import { turner } from './turner.js';
+import { searPatty } from './patty.js';
 import { RECIPES } from './catalog.js';
 
 export const padAngle = -0.27, pencilAngle = -1.02;
@@ -236,6 +237,7 @@ export function createHearth(scene, { addMesh, material, clearChildren, burgerPa
       p.ingredients.visible = p.active;
       if (p.fryer?.draw(p.active, clock - p.start, p.end - clock)) moved = true;
       if (p.parts) {
+        searPatty(p.parts[1], (clock - p.start) / (p.end - p.start - 2.35));
         plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose, p.approach);
       }
       if (p.jets?.visible && !glow.intensity) {

@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { burgerPortions } from './burgerBites.js';
+import { addPatty, preparePatty, crustFinish } from './patty.js';
+export { searPatty, warmPatty } from './patty.js';
 
 const { cos, sin, PI } = Math;
 const TAU = PI * 2;
@@ -11,6 +14,8 @@ class Sculpture {
   positions = [];
   colors = [];
   indices = [];
+
+  patty() { addPatty(this); }
 
   point(x, y, z, tint) {
     if (!shades.has(tint)) shades.set(tint, new THREE.Color(tint));
@@ -227,12 +232,7 @@ function burger(m, stage, filling = m, crown = m) {
       const wave = sin(7 * a) + 0.6 * cos(11 * a);
       return [x * (1 + 0.07 * wave), y + (j === 2 || j === 3 ? 9 * wave : 0), z * (1 + 0.05 * wave)];
     }, 30);
-  m = filling;
-  layer([[0, 46, 0x642914], [81, 49, 0x502618], [93, 57, 0x6c3220], [95, 70, 0x944628],
-    [86, 79, 0x642717], [0, 80, 0x944628]], (x, y, z, a, j) => {
-    const k = 1 + 0.023 * cos(8 * a + j) + 0.018 * sin(5 * a);
-    return [x * k, y + (x ? sin(6 * a + j) * 2 : 0), z * k];
-  }, 22);
+  filling.patty();
   m = crown;
   layer([[0, 78, 0xef9014], [1, 77, 0xfe9811], [1, 83, 0xffbb12], [0.85, 85, 0xffc31d], [0, 86, 0xffe05c]],
     (x, y, z, a, j) => {
@@ -252,6 +252,18 @@ function burger(m, stage, filling = m, crown = m) {
     const yaw = a + 0.95 * cos(i * 1.83);
     m.oval(x, h + 0.5, z, 5.8, 2.4, 2.7, i % 4 ? 0xffe3a4 : 0xffce75, 4, yaw, -r * 0.036 * cos(a - yaw));
   }
+}
+
+const sandwich = burgerPortions(Sculpture, burger);
+
+// Unscaled meal-local metres. Null once the last bite is gone.
+export function burgerPose(bites = 0, totalBites = 6) {
+  return sandwich(bites, totalBites).pose;
+}
+
+// Optional. Run once per idle callback for the next stage until ready.
+export function warmBurger(bites, totalBites) {
+  return sandwich(bites, totalBites, 1, true)?.pose !== undefined;
 }
 
 function avocado(m, x, y, z, a, size) {
@@ -766,19 +778,17 @@ export function createCuisine({ addMesh, material }) {
     return group;
   }
 
-  function wareModel(type, { dirty = false, recipeId = null, remaining = 1, pattern = 0 } = {}) {
+  function wareModel(type, { dirty = false, recipeId = null, remaining = 1, pattern = 0, bites, totalBites } = {}) {
     const group = new THREE.Group(), m = new Sculpture();
-    const stage = Math.ceil(Math.min(1, Math.max(0, remaining)) * 3);
+    const meal = recipeId === 'burger' && !dirty ? sandwich(bites, totalBites, remaining) : null;
+    const stage = Math.ceil(Math.min(1, Math.max(0, meal?.remaining ?? remaining)) * 3);
     if (type === 'plate' || type === 'bowl') {
       ceramic(m, type === 'bowl', Boolean(recipeId && stage && !dirty));
       if (recipeId && !dirty) {
         if (recipeId === 'dip') dip(m, 3);
-        else if (stage && recipeId === 'burger') {
-          const sandwich = new Sculpture();
-          burger(sandwich, stage);
-          addMesh(group, sandwich.geometry(), finish).name = 'sandwich';
-        } else if (stage && Object.hasOwn(dishes, recipeId)) dishes[recipeId](m, stage);
-        if (stage < 3) crumbs(m, type === 'bowl' ? 17 : 12);
+        else if (meal?.model) addMesh(group, meal.model.geometry(), finish).name = 'sandwich';
+        else if (stage && Object.hasOwn(dishes, recipeId)) dishes[recipeId](m, stage);
+        if (meal?.crumbs || stage < 3) crumbs(m, type === 'bowl' ? 17 : 12, meal?.crumbs);
       }
     } else if (type === 'glass' || type === 'stemglass') {
       const crystal = new Sculpture();
@@ -855,13 +865,17 @@ export function createCuisine({ addMesh, material }) {
     return { mesh, garnish, update, pan, plated, cuts };
   }
 
+  let crust;
   function burgerParts(parent) {
     // These are the very same surfaces as the plated sandwich. They only
     // need independent transforms between commitment and final assembly.
     const heel = new Sculpture(), filling = new Sculpture(), crown = new Sculpture();
     burger(heel, 3, filling, crown);
+    crust ??= crustFinish(material, finish);
     return [heel, filling, crown].map(part => {
-      const mesh = addMesh(parent, part.geometry(), finish);
+      const meat = part === filling;
+      const mesh = addMesh(parent, part.geometry(), meat ? crust : finish);
+      if (meat) preparePatty(mesh);
       mesh.scale.setScalar(0.9);
       return mesh;
     });
