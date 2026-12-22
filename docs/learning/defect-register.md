@@ -87,3 +87,11 @@ A turner centered on the right point can still pass through the meat. Its first 
 Forcing a chef to approach the nearest side could leave the turner on the far side of the range. A rapid final turn also swept the free arm at 37 m/s. Choose one reachable working face and use it for the fixture, preview, path, replan and grip. Test all four rotations in tests/rangeService.test.js. Recheck the wrist through the whole approach and release with a sideways start.
 
 A hand with a fixed palm goal can fold the thumb or miss a shrinking burger. Rebuild the finger web, bend the pads along the grip arc and fit each side to the remaining portion. Check skinned triangles through partial curls and both viewing distances in tests/digits.test.js. Check the bite count, placement, replay and plate handoff in tests/bites.test.js and tests/serviceMotion.test.js. The lip target is a point on the rig.
+
+An order could take the last reachable dish without leaving a space for a dirty dish to return. Count committed returns and reserved meals together, recheck the service path when the room changes and let the player locate blocked equipment. Exercise interruptions and old saves in tests/serviceAccess.test.js. Preserve replay and prices for an open route.
+
+Contact with one point on the writing pad hid pencil crossings and a jump when the tools disappeared. Keep both tools at full size from pocket to page. Check the nib, shaft, page and both hands over approach, writing, cancellation and stow in tests/orderPad.test.js.
+
+A turn close to half a circle can reverse when sampled at another display rate. Use the next bend to settle the sign, check left and right shoe surfaces, and watch the last step into the chair. Walking distance alone does not show a shoe rotating in place.
+
+A palm can stay on a prop while a forearm flips. Measure all the joints into the preceding and following task in tests/armMotion.test.js. For a dish arriving at the table, subtract the first credited tick before blending out of the waiting pose. For the turner, check the working hand against the opposite arm in tests/turner.test.js.
