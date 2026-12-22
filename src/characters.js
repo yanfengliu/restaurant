@@ -174,10 +174,11 @@ function armContact(group, side, palm, normal, direction) {
   const orientation = palmOrientation(side, direction, normal);
   const wrist = palm.clone().sub(u.palms[side].clone().applyQuaternion(orientation));
   const bend = up.clone().negate();
-  if (u.motion.elbows) {
-    // Spread the elbow out from the ribs while reaching over the sink curb.
+  const spread = side === 'R' && u.motion.corner ? 0.634 * u.motion.rim : u.motion.elbows;
+  if (spread) {
+    // Spread the elbow out from the ribs above a sink curb or far cover.
     const outward = new THREE.Vector3(side === 'L' ? -1 : 1, 0.34, -0.48).applyQuaternion(group.quaternion);
-    bend.lerp(outward, u.motion.elbows);
+    bend.lerp(outward, spread);
   }
   solveLimb(upper, lower, hand, wrist, bend);
   // Share pronation along the arm rather than collapsing the wrist in one twist.
@@ -232,6 +233,29 @@ const padRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
 const rimDistance = 0.157, rimRise = 0.054;
+
+// A shallow plate sits between the finger pads and thumb. The deeper
+// bowl needs a higher thumb and a curled index finger against its wall.
+// The offsets locate the actual palm, not the point on the glazed lip.
+function edgeGrip(side, yaw, pitch, roll, curl, keys) {
+  // Pairs in mm measured against the swept fingertips and ceramic profile.
+  // Interpolate uniformly in time. A straight lift would cross the foot ring.
+  const path = new THREE.CatmullRomCurve3(keys.map(([reach, height]) =>
+    new THREE.Vector3(reach * 0.001, (height + 26) * 0.001, 0)), false, 'catmullrom', 0.43);
+  return { side, yaw, pitch, roll, curl, path };
+}
+const edgeGrips = {
+  plate: edgeGrip(0.03675, 0.174, -0.08, 0.635, 0.071, [
+    [0, -26], [15, -30], [29, -33], [44, -35], [59, -35], [73, -35], [88, -35], [103, -35],
+    [117, -35], [132, -35], [147, -35], [163, -35], [180, -33], [198, -29], [219, -23],
+    [247, -19], [269, -6], [268, 10], [254, 23], [240, 30], [232.92, 31.96],
+  ]),
+  bowl: edgeGrip(0.03184, 0.197, 0.0565, -0.474, 0.533, [
+    [0, -26], [15, -30], [30, -33], [44, -35], [59, -35], [74, -35], [89, -35], [104, -35],
+    [119, -35], [133, -35], [149, -35], [165, -35], [181, -32], [199, -27], [218, -17],
+    [235, -5], [244, 11], [249, 21], [248, 31], [236, 38], [235.15, 40.15],
+  ]),
+};
 const mouthInHead = new THREE.Vector3(0, 1.536, 0.109).applyMatrix4(rest[names.head].world.clone().invert());
 const smooth = THREE.MathUtils.smoothstep;
 
@@ -411,6 +435,7 @@ function serviceArms(group, heading, forward, distance, service) {
     m.brace = service.brace;
     m.corner = service.corner;
     m.sink = service.sink;
+    m.edgeGrip = edgeGrips[service.edgeGrip];
   }
   const touch = m.touch || 0;
   // At a diagonal, raise the supporting forearm while it is still in
@@ -421,6 +446,20 @@ function serviceArms(group, heading, forward, distance, service) {
   m.tilt = m.rack ? smooth(touch, 0.05, 0.85) : 0;
   m.holdRise = m.rim * (rimRise + (m.corner ? 0.012 : 0) + m.tilt * 0.075);
   m.holdReach = m.rim * (rimDistance - m.tilt * 0.042);
+  m.holdSide = m.curl = 0;
+  const lip = m.edgeGrip;
+  if (lip && touch > 0) {
+    // Slide out below the base before turning up and closing on the edge.
+    const slide = u.carried.children.length ? smooth(touch, 0.049, 0.911) : 1;
+    const roll = smooth(slide, 0.53, 1);
+    const at = lip.path.getPoint(slide);
+    m.rim = slide;
+    m.holdSide = lip.side * slide;
+    m.holdReach = at.x;
+    m.holdRise = at.y;
+    m.curl = lip.curl * roll;
+    m.edgeTurn = roll;
+  }
   if (service?.basin) {
     const p = service.basin, kind = service.vessel;
     const center = group.worldToLocal(new THREE.Vector3(p.x, group.position.y + p.y, p.z));
@@ -460,8 +499,7 @@ function serviceArms(group, heading, forward, distance, service) {
     }
     if (m.contact && m.touch > 0.001) {
       palm.lerp(m.contact, m.touch);
-      // Near a work surface, let the fingertips support the rolled lip
-      // instead of trapping the palm between the crockery and the table.
+      palm.x += m.holdSide;
       palm.y += Math.sin(Math.PI * m.touch) * (m.rack ? 0.133 : 0.072) + m.holdRise;
       palm.z -= m.holdReach;
       if (m.corner) {
@@ -473,7 +511,13 @@ function serviceArms(group, heading, forward, distance, service) {
     // Roll about the forearm at a continuous rate as the plate turns up.
     const roll = 2.735 * m.tilt;
     const normal = m.tilt ? up.clone().multiplyScalar(Math.cos(roll)).addScaledVector(left, Math.sin(roll)) : up;
-    reach(group, 'R', strength, palm, normal, forward);
+    if (lip && m.edgeTurn > 0 && touch > 0) {
+      const turn = m.edgeTurn;
+      const orientation = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(-lip.pitch * turn, lip.yaw * turn, -lip.roll * turn, 'YXZ'));
+      orientation.premultiply(heading);
+      reach(group, 'R', strength, palm, up.clone().applyQuaternion(orientation), front.clone().applyQuaternion(orientation));
+    } else reach(group, 'R', strength, palm, normal, forward);
     if (m.brace) {
       const { x, z, weight } = m.brace;
       const support = group.worldToLocal(new THREE.Vector3(x, group.position.y + 0.885, z));
@@ -770,6 +814,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   let gripL = relaxed, gripR = relaxed;
   if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
   if (motion.fork) gripR = 0.905 * motion.fork.grip;
+  if (motion.curl) gripR = motion.curl;
   if (hold === 'prep' || hold === 'cook') {
     if (hold === 'cook' && motion.flip) gripL = w * 0.85;
     else gripR = w * 0.85;
@@ -790,6 +835,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const palm = u.palms.R.clone().applyMatrix4(bones.handR.matrixWorld);
     palm.addScaledVector(up, 0.026 - motion.holdRise)
       .addScaledVector(forward, motion.holdReach);
+    if (motion.holdSide) palm.addScaledVector(crossBody.clone().applyQuaternion(heading), -motion.holdSide);
     u.carried.position.copy(bones.handR.worldToLocal(palm));
     const orientation = motion.tilt ? heading.clone().slerp(motion.rack, motion.tilt) : heading;
     u.carried.quaternion.copy(worldOrientation(bones.handR).invert().multiply(orientation));

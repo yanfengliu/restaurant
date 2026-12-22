@@ -41,6 +41,29 @@ test('the same place setting stays between the table centre and each diner at al
   }
 });
 
+// The palm no longer targets the rim. Verify contact with the skinned,
+// curled fingers themselves. These are the 90% ceramic profiles at the
+// table, including the 11 mm floor on the shallower plate.
+function checkGrip(u, center, bowl, clock) {
+  const height = bowl ? 0.0855 : 0.0252;
+  const radius = bowl ? 0.1566 : 0.1593;
+  const { skinIndex, position } = u.mesh.geometry.attributes;
+  const finger = u.skeleton.bones.indexOf(u.bones.handR);
+  const v = new Vector3();
+  let gap = Infinity, near = 0;
+  for (let j = 0; j < position.count; j++) {
+    if (skinIndex.getX(j) !== finger || position.getY(j) > 0.82) continue;
+    u.mesh.getVertexPosition(j, v).applyMatrix4(u.mesh.matrixWorld).sub(center);
+    const r = Math.hypot(v.x, v.z);
+    assert.ok(v.y > -0.003, 'fingers above the support at ' + clock);
+    if (v.y > 0.011) assert.ok(r > 0.124, 'hand outside the well at ' + clock);
+    const d = Math.hypot(r - radius, v.y - height);
+    if (d < 0.017) near++;
+    gap = Math.min(gap, d);
+  }
+  assert.ok(gap < 0.006 && near >= 3, 'fingertips on the ceramic rim at ' + clock + ', gap ' + gap);
+}
+
 function trace(rate) {
   const game = createGame();
   tick(game, 17);
@@ -82,10 +105,7 @@ function trace(rate) {
         const grip = palm.sub(plate);
         if (u.motion.rim < 1e-5) assert.ok(grip.distanceTo(new Vector3(0, -0.026, 0)) < 0.00001);
         if (clock >= 22.933 || clock < 20.3) {
-          // A 177 mm ceramic plate, scaled to 90%. The support point
-          // moves out to the lip and clears the table or pass by 2 cm.
-          assert.ok(Math.abs(Math.hypot(grip.x, grip.z) - 0.159) < 0.005);
-          assert.ok(grip.y > 0.02 && grip.y < 0.03);
+          checkGrip(u, plate, false, clock);
         }
         if (clock > 21 && clock < 22.4) {
           const left = u.palms.L.clone().applyMatrix4(u.bones.handL.matrixWorld);
@@ -308,13 +328,14 @@ test('at a full table the porter clears the near and far covers without crossing
         assert.equal(porter.wareId, id);
         const delta = u.carried.getWorldPosition(v).distanceTo(resting);
         assert.ok(delta < 0.01, 'centimetre limit at ' + clock + ', got ' + delta);
+        checkGrip(u, v, game.supplies.ware.find(ware => ware.id === id).type === 'bowl', clock);
         checked = true;
       }
       if (Math.abs(clock - transfer) > 0.41) continue;
       // The 948 mm top is rounded at its perimeter. Inspect inside the
       // fillet, allowing two millimetres of contact with the finish.
       for (let j = 0; j < position.count; j++) {
-        u.mesh.applyBoneTransform(j, v.fromBufferAttribute(position, j)).applyMatrix4(u.mesh.matrixWorld);
+        u.mesh.getVertexPosition(j, v).applyMatrix4(u.mesh.matrixWorld);
         if (v.y < 0.79 || v.y > 0.84) continue;
         const x = Math.abs(v.x - table.x - 0.5), z = Math.abs(v.z - table.z - 0.5);
         if (Math.hypot(Math.max(0, x - 0.395), Math.max(0, z - 0.395)) < 0.071) {

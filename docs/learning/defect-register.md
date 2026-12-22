@@ -63,3 +63,9 @@ Four solid chairs could surround a served table with no free cardinal tile for d
 A plant at (13,14) could trap a departing diner in the washroom. After 90 s the old timeout removed the diner and paid their bill. Washroom routing now checks for a way back out and a blocked tab remains outstanding until its payer reaches the exit. A canceled ticket also allowed another meal to start on the dirty pass. Clearing a stopped station now wins ties within each worker's priority level. A canceled return can still meet a meal that is already underway.
 
 The regression cases are in tests/clearance.test.js. Six 5,400 s starter runs went from 74 fresh starts on dirty stations to none. The 64 normal 960 s samples kept a median of 54 paid meals, with total paid down from 3,441 to 3,435. Four crowded runs went from 207 to 202. These are behavior and recovery improvements with a small throughput cost in some schedules.
+
+## 2026-12-22 — Hands, utensils and ceramic contact
+
+A hand-only fork left another fork on the napkin. Taking the table's actual fork exposed an inward thumb in the forward-facing bind pose, a wrist bend near 100 degrees and a 21 mm step when the portion decreased. The fork now belongs to a specific cover. The hand closes on its shaft, and the tip picks up the meal before reaching the moving lips. The thumb passes the same pencil contact checks after reorientation. The guest lifts both hands out of the lap before moving over the table edge.
+
+A palm target at the lip of a plate left fingers visible inside the bowl during a long diagonal pickup. Test the deformed mesh with its finger curl applied. The hand now starts behind the ceramic and slides under the base during the lift, with a distinct contact path for the deeper bowl. Tests in tests/cutlery.test.js, tests/expression.test.js and tests/serviceMotion.test.js cover these cases. The contact paths approximate the ceramic profiles, with no rigid-body simulation of the food.

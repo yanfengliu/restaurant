@@ -231,6 +231,9 @@ export function servicePlan(game, actor, findObject, findWare) {
       }
       break;
   }
+  if (plan.dish && ['stove', 'table', 'fryer', 'prep'].includes(plan.look?.type)) {
+    plan.edgeGrip = game.supplies?.ware.find(w => w.id === actor.wareId)?.type;
+  }
   return plan;
 }
 
@@ -407,6 +410,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
     service: { clock, progress, gaze, conversation,
       receiving: action === 'accept' ? plan.waiter.timer + fraction : undefined,
-      action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
+      action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, edgeGrip: plan.edgeGrip, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }
