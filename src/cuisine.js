@@ -326,18 +326,19 @@ function fryPlate(m, stage, pieces) {
   }
 }
 
-function entree(m, stage, chicken) {
+function entree(m, stage, chicken, garnish = m, cuts) {
   const yaw = chicken ? 0.56 : -0.27;
   const center = chicken ? -26 : -22;
   function place(x, y, z) {
     return [center + x * cos(yaw) + z * sin(yaw), y, z * cos(yaw) - x * sin(yaw)];
   }
   const sauce = chicken ? 0xd45617 : 0x783118;
-  m.oval(...place(0, 13, 0), 99, 2, 82, sauce, 12, yaw);
-  m.strand(arc(0, 13, 0, 101, 1.83, 3.8, 7.5, 16), sauce, 5);
-  for (let i = 0; i < 3; i++) m.oval(95 - 15 * i, 14, 53 + i * 20, 8 - 2 * i, 2, 8 - 2 * i, sauce, 6);
+  garnish.oval(...place(0, 13, 0), 99, 2, 82, sauce, 12, yaw);
+  garnish.strand(arc(0, 13, 0, 101, 1.83, 3.8, 7.5, 16), sauce, 5);
+  for (let i = 0; i < 3; i++) garnish.oval(95 - 15 * i, 14, 53 + i * 20, 8 - 2 * i, 2, 8 - 2 * i, sauce, 6);
   for (let i = 0; i < stage + 1; i++) {
     const offset = i * 40 - 58;
+    const start = m.positions.length / 3;
     const length = [57, 68, 63, 46][i];
     const h = (chicken ? 56 : 53) - 7 * Math.abs(i - 1.3);
     m.turn([[0, 13, sauce], [0.9, 15, 0x813709], [1, 19, chicken ? 0xc47520 : 0x632612],
@@ -348,12 +349,14 @@ function entree(m, stage, chicken) {
       const lean = chicken ? (y - 13) * 0.49 : -0.23 * (y - 13);
       return place(offset + lean + x * (chicken ? 20 : 21) * r + 5 * sin(i + z * 3), y, z * length * r + 9 * sin(i * 5.5 + z));
     });
+    if (cuts) cuts.push({ start, marks: m.positions.length / 3, offset, center, yaw });
     for (let j = -1; j <= 1; j += 2) {
       const z = length * j * 0.43;
       m.strand([[-18, 0], [-10, 3], [1, 5], [13, 3], [19, 0]].map(([x, dy]) =>
         [...place(x + offset + (h - 13) * (chicken ? 0.49 : -0.23), h + dy - 2, z + 0.4 * x), dy && 3.7]), chicken ? 0xa04c0b : 0x47221b);
     }
   }
+  m = garnish;
   const x = place(chicken ? 0 : -26, 0, 0)[0];
   m.block(x, chicken ? 63 : 60, 0, 29, 8, 26, 0xffbc27, 0xffdc51, 0.22);
   for (let i = 0; i < 5; i++) leaf(m, x, chicken ? 67 : 64, 0, i * 2.37, 23 + 8 * cos(i), 8, 4, 0x699d19);
@@ -376,7 +379,7 @@ function mushroom(m, x, y, z, r, tilt, sides = 7) {
   m.turn(profile, sides, (u, v, w) => [x + (u * cos(tilt) - v * sin(tilt)) * r, y + (u * sin(tilt) + v * cos(tilt)) * r, z + w * r]);
 }
 
-function bowlFood(m, stage, pasta) {
+function bowlFood(m, stage, pasta, garnish = m) {
   const h = 31 + 15 * stage, radius = 106 + 14 * stage;
   const sauce = pasta ? 0x992610 : 0xb06a31;
   m.turn([[0, 18, sauce], [91, 18, sauce], [radius, h - 3, sauce], [radius - 2, h, sauce],
@@ -405,7 +408,104 @@ function bowlFood(m, stage, pasta) {
     }
   }
   const top = h + (pasta ? stage * 9 + 17 : 20);
-  for (let i = 0; i < 4; i++) leaf(m, 0, top, 0, i * 2.4 + 0.3, 30 + 17 * sin(i), 13, 8 + cos(i * 5) * 3);
+  for (let i = 0; i < 4; i++) leaf(garnish, 0, top, 0, i * 2.4 + 0.3, 30 + 17 * sin(i), 13, 8 + cos(i * 5) * 3);
+}
+
+// Reuse the served surfaces. Spread the cuts out on the iron and shallow
+// the sauce so the strands and caps still stand proud of the liquid.
+function panShape(geometry, recipe, cuts) {
+  const { position, normal, color } = geometry.attributes;
+  const plated = position.array.slice(), normals = normal.array.slice(), cooked = color.array.slice();
+  const chicken = recipe === 'chef-special', pasta = recipe === 'pasta';
+  const tint = new THREE.Color(), base = new THREE.Color();
+  let cut = -1;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    tint.fromBufferAttribute(color, i);
+    if (!cuts.length) {
+      const angle = Math.atan2(x, z);
+      const spread = 1.035 + 0.028 * sin(5 * angle) + 0.02 * cos(3 * angle) + 6.8 * Math.max(0, 0.073 - y);
+      const loose = THREE.MathUtils.smoothstep(y, 0.074, 0.12);
+      position.setXYZ(i, x * spread + 0.009 * loose * cos(37 * z),
+        0.21 * Math.max(0, y - 0.018) + 0.55 * Math.max(0, y - 0.073), z * spread + 0.008 * loose * sin(32 * x));
+      const ingredient = pasta ? (tint.g > 0.12 ? 0xffe9a0 : 0xff4a2c) : 0xfff2cf;
+      if (tint.g < tint.r) tint.lerp(base.set(ingredient), 0.64);
+    } else {
+      if (i === cuts[cut + 1]?.start) cut++;
+      const { marks, offset, center, yaw } = cuts[cut];
+      const shift = 0.00032 * offset - (chicken ? 0.49 : -0.23) * (y - 0.013);
+      position.setXYZ(i, x - center / 1000 + shift * cos(yaw),
+        Math.max(0, y - 0.015) + (i >= marks ? 0.002 : 0), z - shift * sin(yaw));
+      tint.set(chicken ? 0xffb596 : 0xd44145).multiplyScalar(0.67 + 6 * y + 0.09 * cos(97 * z + 17 * x));
+    }
+    color.setXYZ(i, tint.r, tint.g, tint.b);
+  }
+  geometry.computeVertexNormals();
+  const pan = position.array.slice(), facing = normal.array.slice(), raw = color.array.slice();
+  for (const a of [position, normal, color]) a.setUsage(THREE.DynamicDrawUsage);
+  function blend(attr, a, b, amount) {
+    if (amount === 0 || amount === 1) attr.array.set(amount ? b : a);
+    else for (let i = 0; i < a.length; i++) attr.array[i] = a[i] + amount * (b[i] - a[i]);
+    attr.needsUpdate = true;
+  }
+  let priorHeat, priorPlate = 0;
+  return (heat, plate) => {
+    if (heat === priorHeat && plate === priorPlate) return;
+    if (heat !== priorHeat) blend(color, raw, cooked, heat);
+    if (plate !== priorPlate) {
+      blend(position, pan, plated, plate);
+      blend(normal, facing, normals, plate);
+      if (plate > 0 && plate < 1) geometry.normalizeNormals();
+    }
+    // Start the grill lines just below the surface of each cut.
+    if (!plate && cuts.length) {
+      for (let i = 0; i < cuts.length; i++) {
+        const end = cuts[i + 1]?.start ?? position.count;
+        for (let j = cuts[i].marks; j < end; j++) position.setY(j, pan[3 * j + 1] - 0.008 * (1 - heat));
+      }
+      position.needsUpdate = true;
+    }
+    priorHeat = heat;
+    priorPlate = plate;
+  };
+}
+
+// Tiny caps break the liquid at staggered times. Anchor the pepper and
+// chopped herbs to actual upward-facing points on each hot surface.
+function panJuices(m, mesh, recipe, cuts, caps) {
+  const wet = !cuts.length;
+  const sauce = recipe === 'pasta' ? 0xf95d20 : wet ? 0xf4c460 : 0xb65b15;
+  const chicken = recipe === 'chef-special';
+  if (!wet) {
+    m.turn([[0, 0, 0x7e3610], [119, 0, 0x7e3610], [132, 1, 0xab5318], [129, 1.6, 0xe28421],
+      [122, 2.2, chicken ? 0xc2540d : 0x8e3610], [0, 3, chicken ? 0x9c410d : 0x5b2212]], 28, (x, y, z, a) => {
+      const k = 1 + 0.063 * sin(6 * a) - 0.08 * cos(3 * a);
+      return [x * k, y, z * k];
+    });
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.21 + (chicken ? 0.75 : 0.3);
+      for (const side of [-1, 0, 1]) leaf(m, 103 * cos(a), 2, -103 * sin(a), a + 0.57 * side, 22, 5, 4);
+    }
+  } else if (recipe === 'pasta') {
+    for (const a of [-1, 1.6, 2.7]) leaf(m, 8, 47, 2, a, 22, 8, 4, 0x7ea72a);
+  }
+  for (const a of [-1.5, 0.9, 2.7]) m.strand(arc(0, wet ? 18 : 2.6, 0, wet ? 127 : 104, a, 0.52, wet ? 2.4 : 1.7, 4), 0xffd77b);
+  const { position, normal } = mesh.geometry.attributes;
+  for (let i = 0; i < position.count; i += 13) {
+    if (normal.getY(i) < 0.62) continue;
+    if (!wet && !cuts.some(cut => i >= cut.start && i < cut.marks)) continue;
+    const x = 1000 * position.getX(i), y = 1000 * position.getY(i), z = 1000 * position.getZ(i);
+    if (y < 7 || y > 54) continue;
+    m.oval(x, y, z, wet ? 8 : 3, 2.3, 3, wet ? 0x538420 : 0x39190d, 4, i);
+  }
+  for (let i = 0; i < 19; i++) {
+    const a = 2.4 * i, r = (wet ? 135 : 104) + 9 * sin(6.7 * i);
+    const x = r * cos(a), z = -r * sin(a), y = wet ? 12.7 + (152 - r) * 0.18 : 1.5;
+    const width = 5.5 + 2 * cos(4 * i), start = m.positions.length / 3;
+    m.turn([[1, 0, sauce], [0.76, 0.55, 0xffc75d], [0, 0.87, ivory]], 5,
+      (u, v, w) => [x + width * u, y + width * v, z + width * w]);
+    caps.push({ start, end: m.positions.length / 3, y: y / 1000 });
+  }
 }
 
 function marketBox(m) {
@@ -556,6 +656,54 @@ export function createCuisine({ addMesh, material }) {
     return { mesh, pieces, rest: position.clone(), normals: normal.clone() };
   }
 
+  // Parent follows the skillet floor, then the carrier and the plate base.
+  // Plate = 1 restores the very same surfaces as the full order.
+  function panFood(parent, recipe) {
+    const food = new Sculpture(), trim = new Sculpture(), cuts = [];
+    const wet = recipe === 'pasta' || recipe === 'risotto';
+    if (wet) bowlFood(food, 3, recipe === 'pasta', trim);
+    else entree(food, 3, recipe === 'chef-special', trim, cuts);
+    const gloss = material('#ffffff', { vertexColors: true, roughness: 0.32 });
+    const mesh = addMesh(parent, food.geometry(), gloss), garnish = addMesh(parent, trim.geometry(), finish);
+    const shape = panShape(mesh.geometry, recipe, cuts);
+    const sizzle = new Sculpture(), caps = [];
+    panJuices(sizzle, mesh, recipe, cuts, caps);
+    const foam = addMesh(mesh, sizzle.geometry(), gloss);
+    const points = foam.geometry.attributes.position.setUsage(THREE.DynamicDrawUsage), rest = points.array.slice();
+    mesh.scale.setScalar(0.9);
+    garnish.scale.setScalar(0.9);
+    mesh.frustumCulled = foam.frustumCulled = false;
+    let prior;
+    function update(cook, plate = 0, stir = 0) {
+      const smooth = THREE.MathUtils.smoothstep;
+      shape(Math.max(plate, smooth(cook, 0.04, 0.83)), plate);
+      mesh.material = plate === 1 ? finish : gloss;
+      if (wet) {
+        mesh.rotation.y = stir * 0.26 * (1 - plate);
+        mesh.position.x = stir * 0.006 * (1 - plate);
+      }
+      foam.visible = plate === 0 && cook < 0.84;
+      if (foam.visible && cook !== prior) {
+        const oil = 1 - smooth(cook, 0.78, 0.84), spread = wet ? 1 : 0.5 + 0.5 * oil;
+        foam.scale.set(spread, oil, spread);
+        const heat = smooth(cook, 0.03, 0.21) * (1 - smooth(cook, 0.71, 0.81));
+        for (let i = 0; i < caps.length; i++) {
+          const { start, end, y } = caps[i];
+          const age = (cook * (17 + 0.65 * i) + i * 0.618) % 1;
+          const rise = 0.04 + 1.38 * heat * smooth(age, 0, 0.67) * (1 - smooth(age, 0.72, 1));
+          for (let j = start; j < end; j++) points.setY(j, y + rise * (rest[3 * j + 1] - y));
+        }
+        points.needsUpdate = true;
+        prior = cook;
+      }
+      const drop = smooth(plate, 0.78, 1);
+      garnish.visible = drop > 0;
+      garnish.position.y = wet ? 0.028 * (1 - drop) : 0;
+    }
+    update(0);
+    return { mesh, garnish, update };
+  }
+
   function burgerParts(parent) {
     // These are the very same surfaces as the plated sandwich. They only
     // need independent transforms between commitment and final assembly.
@@ -598,5 +746,5 @@ export function createCuisine({ addMesh, material }) {
     bite.userData.recipe = recipe;
     return bite;
   }
-  return { wareModel, ingredientModel, burgerParts, fryPieces, morsel };
+  return { wareModel, ingredientModel, burgerParts, fryPieces, panFood, morsel };
 }
