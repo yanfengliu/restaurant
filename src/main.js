@@ -1,5 +1,5 @@
 import './style.css';
-import { createGame, dispatch, tick, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
+import { createGame, dispatch, tick, calendarInfo, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
 import { ITEMS, RECIPES, SCENARIOS, INGREDIENTS, TABLEWARE, TASK_GROUPS } from './catalog.js';
 import { createScene } from './scene.js';
 
@@ -429,13 +429,12 @@ function renderReputation(value) {
 }
 
 function render() {
-  const stats = getStats(game);
   document.querySelector('#restaurant-name').textContent = game.name || 'The Corner Table';
   document.querySelector('#cash').textContent = number(game.cash);
   document.querySelector('#cash').classList.toggle('negative', game.cash < 0);
-  renderReputation(stats.rating);
-  document.querySelector('#hygiene').textContent = `${Math.round(stats.cleanliness ?? 100)}%`;
-  document.querySelector('#day').textContent = stats.calendar.label;
+  renderReputation(game.stats.rating);
+  document.querySelector('#hygiene').textContent = `${Math.round(game.stats.cleanliness ?? 100)}%`;
+  document.querySelector('#day').textContent = calendarInfo(game).label;
   const open = document.querySelector('#open-button');
   open.innerHTML = `<i class="${game.open ? 'open' : ''}"></i>${game.open ? 'OPEN FOR BUSINESS' : 'CLOSED'}<span>${game.open ? 'Close' : 'Open'}</span>`;
   document.querySelector('#guest-count').textContent = `${game.guests.length}`;
@@ -651,8 +650,10 @@ function animate(now) {
     scene?.pan?.((horizontal * Math.cos(ui.azimuth) + vertical * Math.sin(ui.azimuth)) * distance,
       (-horizontal * Math.sin(ui.azimuth) + vertical * Math.cos(ui.azimuth)) * distance);
   }
+  const previousStep = game.elapsed;
   tick(game, elapsed);
-  scene?.update(game);
+  if (game.elapsed !== previousStep) scene?.update(game, false);
+  scene?.draw(elapsed);
   refresh += elapsed;
   liveRefresh += elapsed;
   if (refresh > .2) {

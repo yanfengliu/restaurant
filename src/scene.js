@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
+import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
@@ -33,16 +34,19 @@ export function createScene(container, callbacks = {}) {
   const camera = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
   const target = new THREE.Vector3(12, 0, 11.8);
   let azimuth = Math.PI * 3 / 4, elevation = 0.79, zoomLevel = 1, view = 'isometric', wallMode = 'full';
-  let width = 1, height = 1, disposed = false, frame = 0, game = null, tool = null, rotation = 0;
+  let width = 1, height = 1, disposed = false, needsRender = true, game = null, tool = null, rotation = 0;
   let hover = null, ghost = null, ghostType = null, floorSignature = '', landSignature = '';
-  let hoveredId = null, lastTime = performance.now();
+  let hoveredId = null;
+  const batches = staticGeometry(scene);
+  let furnishingsDirty = true, wallsDirty = true, suppliesDirty = true, appliancesDirty = true;
   const materials = new Map(), geometries = new Set(), textures = new Set(), characters = new Set();
   const modelBaseHeights = new Map();
   const thumbnailCache=new Map();let thumbnailTarget=null;
   let dishwasherGame=null,dishwasherSignature='';
   const objects = new Map(), people = new Map(), floorMeshes = new Map(), tableProps = new Map(), stockProps=new Map(), wareProps=new Map();
   const objectLayer = new THREE.Group(), floorLayer = new THREE.Group(), peopleLayer = new THREE.Group(), propsLayer = new THREE.Group();
-  scene.add(floorLayer, objectLayer, peopleLayer, propsLayer);
+  // Floor and object layers remain the authoritative picking and preview sources.
+  scene.add(peopleLayer, propsLayer);
   const strokeLayer = new THREE.Group(); scene.add(strokeLayer); strokeLayer.visible = false;
   let strokeSignature = '';
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.036), hitPoint = new THREE.Vector3();
@@ -322,7 +326,7 @@ export function createScene(container, callbacks = {}) {
   scene.add(sun, sun.target);
   const fill = new THREE.DirectionalLight('#e3ddeb', 0.4); fill.position.set(20, 12, -15); scene.add(fill);
 
-  const world = new THREE.Group(); scene.add(world);
+  const world = new THREE.Group();
   const grass = material('#767551', { roughness: 1 });
   box(world, 120, 0.18, 120, grass, 12, -0.19, 12);
   box(world, 24, 0.16, 24, grass, 12, -0.05, 12);
@@ -349,7 +353,8 @@ export function createScene(container, callbacks = {}) {
     world.add(carGroup); return carGroup;
   }
   car(3,-3.6,'#bc735d'); car(24,-6.1,'#c4c6b2');
-  const ownership = new THREE.Group(); scene.add(ownership);
+  batches.replace('street', [world]);
+  const ownership = new THREE.Group();
   const cursor = box(scene, 1.01, 0.025, 1.01, material('#d4c47f', { transparent:true, opacity:0.42, depthWrite:false }), 0,0.055,0); cursor.visible = false;
   const hoverOutline = new THREE.Box3Helper(new THREE.Box3(), '#ffedb0');
   hoverOutline.material.depthTest = false; hoverOutline.material.transparent = true; hoverOutline.material.opacity = 0.9; hoverOutline.visible = false; scene.add(hoverOutline);
@@ -363,6 +368,7 @@ export function createScene(container, callbacks = {}) {
     const mat=material('#d0c895', { transparent:true, opacity:0.7 });
     for(let x=minX;x<maxX;x++) { box(ownership,0.58,0.025,0.025,mat,x+0.5,0.06,minZ); box(ownership,0.58,0.025,0.025,mat,x+0.5,0.06,maxZ); }
     for(let z=minZ;z<maxZ;z++) { box(ownership,0.025,0.025,0.58,mat,minX,0.06,z+0.5); box(ownership,0.025,0.025,0.58,mat,maxX,0.06,z+0.5); }
+    batches.replace('lot', [ownership]);
   }
   function clearChildren(group) {
     const owned = new Set();
@@ -407,13 +413,16 @@ export function createScene(container, callbacks = {}) {
   function syncFloors() {
     const tiles=game?.floors || [];
     const structure=new Set((game?.objects||[]).filter(data=>architectural(data.type)).map(data=>cellKey(data.x,data.z)));
-    const signature = `${view}:${Math.round((game?.stats?.cleanliness || 0)/10)}:${tiles.map(t=>`${t.x},${t.z},${t.style}`).join(';')}:${[...structure].join(';')}`;
+    const signature = `${view}:${view === 'hygiene' && game?.stats?.cleanliness > 60}:${tiles.map(t=>`${t.x},${t.z},${t.style}`).join(';')}:${[...structure].join(';')}`;
     if(signature===floorSignature) return; floorSignature=signature;
     clearChildren(floorLayer); floorMeshes.clear();
+    // Only extend under bare walls. Overlapping floor tiles flicker at shallow angles.
+    for (const tile of tiles) structure.delete(cellKey(tile.x, tile.z));
     for(const tile of tiles) {
       const group=floorTile(tile,structure);
       floorLayer.add(group); floorMeshes.set(cellKey(tile.x,tile.z),group);
     }
+    batches.replace('floors', [floorLayer]);
   }
   function surfaceHeight(x,z) { return floorMeshes.has(cellKey(Math.round(x),Math.round(z)))?0.1:0.036; }
   function objectHeight(type,x,z) {
@@ -463,12 +472,16 @@ export function createScene(container, callbacks = {}) {
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
       ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections)].join(':');
       let group=objects.get(data.id);
-      if(group?.userData.signature===signature) continue;
+      if(group?.userData.signature===signature) { group.userData.data = data; continue; }
+      furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
       if(group) { clearChildren(group); objectLayer.remove(group); }
       group=model(data.type,data.color,connections); group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(data.rotation);
       group.userData={objectId:data.id,signature,data}; objectLayer.add(group); objects.set(data.id,group);
     }
-    for(const [id,group] of objects) if(!ids.has(id)) { clearChildren(group); objectLayer.remove(group); objects.delete(id); }
+    for (const [id, group] of objects) if (!ids.has(id)) {
+      clearChildren(group); objectLayer.remove(group); objects.delete(id);
+      furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
+    }
     for(const group of objects.values()) {
       const data=group.userData.data;
       if(!['painting','clock'].includes(data.type)) continue;
@@ -479,7 +492,7 @@ export function createScene(container, callbacks = {}) {
     const appliances=(game?.objects||[]).filter(data=>data.type==='dishwasher');
     const signature=JSON.stringify(appliances.map(data=>[data.id,data.washProgress,objects.get(data.id)?.userData.signature]));
     if(dishwasherGame===game&&dishwasherSignature===signature)return;
-    dishwasherGame=game;dishwasherSignature=signature;
+    dishwasherGame=game;dishwasherSignature=signature;appliancesDirty=true;
     if(!appliances.length)return;
     for(const machine of getSupplies(game).dishwashers||[]){
       const group=objects.get(machine.id),hood=group?.getObjectByName('dishwasher-hood'),progress=group?.getObjectByName('dishwasher-progress');
@@ -509,7 +522,7 @@ export function createScene(container, callbacks = {}) {
     for(const [id,entry] of tableProps) if(!dining.has(id)||!objects.has(id)) { clearChildren(entry); propsLayer.remove(entry); tableProps.delete(id); }
     for(const id of dining) if(!tableProps.has(id)&&objects.has(id)) { const o=objects.get(id), g=new THREE.Group(); plate(g,0.18,0.95,0.13); g.position.copy(o.position); propsLayer.add(g); tableProps.set(id,g); }
   }
-  function removeProp(map,id){const group=map.get(id);if(group){group.parent?.remove(group);clearChildren(group);map.delete(id);}}
+  function removeProp(map,id){const group=map.get(id);if(group){suppliesDirty=true;group.parent?.remove(group);clearChildren(group);map.delete(id);}}
   function syncSupplies(){
     const supplies=game?.supplies;
     if(!supplies){for(const id of stockProps.keys())removeProp(stockProps,id);for(const id of wareProps.keys())removeProp(wareProps,id);return;}
@@ -526,7 +539,7 @@ export function createScene(container, callbacks = {}) {
         crate.scale.setScalar(fridge?0.72:0.9);crate.position.set((index%4-1.5)*(fridge?0.17:0.22),fridge?0.265+level*0.46:0.225+level*(data.type==='shelf'?0.45:0.33),0);
         group.add(crate);index++;
       }
-      group.userData.signature=signature;parent.add(group);stockProps.set(data.id,group);
+      group.userData={signature, supply:true};parent.add(group);stockProps.set(data.id,group);suppliesDirty=true;
     }
     for(const id of stockProps.keys())if(!storageIds.has(id))removeProp(stockProps,id);
     const wareIds=new Set(),cleanIndices=new Map(),locationIndices=new Map(),rackIndices=new Map();
@@ -559,10 +572,36 @@ export function createScene(container, callbacks = {}) {
       const previous=wareProps.get(unit.id);if(previous?.userData.signature===signature&&previous.parent===parent)continue;
       removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
       if(unit.state==='washing')for(let i=0;i<3;i++)sphere(group,0.035,palette.white,(i-1)*0.06,0.08,0.02);
-      group.userData.signature=signature;parent.add(group);wareProps.set(unit.id,group);
+      group.userData={signature, supply:true};parent.add(group);wareProps.set(unit.id,group);suppliesDirty=true;
     }
     for(const id of wareProps.keys())if(!wareIds.has(id))removeProp(wareProps,id);
   }
+  function refreshGeometry() {
+    if (wallsDirty || furnishingsDirty || appliancesDirty) {
+      const walls = [], furnishings = [], appliances = [];
+      for (const model of objects.values()) {
+        const type = model.userData.data.type;
+        if (architectural(type) || type === 'clock' || type === 'painting') walls.push(model);
+        else if (type === 'dishwasher') appliances.push(model);
+        else furnishings.push(model);
+      }
+      const skipContents = node => node.userData.supply;
+      if (wallsDirty) batches.replace('architecture', walls, skipContents);
+      if (furnishingsDirty) batches.replace('furnishings', furnishings, skipContents);
+      if (appliancesDirty) batches.replace('appliances', appliances, skipContents);
+      wallsDirty = furnishingsDirty = appliancesDirty = false;
+    }
+    if (suppliesDirty) {
+      const stored = [...stockProps.values()];
+      for (const group of wareProps.values()) {
+        // Held ware remains part of the animated hand's hierarchy.
+        if (group.parent?.parent === objectLayer) stored.push(group);
+      }
+      batches.replace('contents', stored);
+      suppliesDirty = false;
+    }
+  }
+
   function validCell(x,z) {
     const l=game?.land || {minX:0,maxX:23,minZ:0,maxZ:23};
     if(x<l.minX || x>l.maxX || z<l.minZ || z>l.maxZ) return false;
@@ -622,6 +661,7 @@ export function createScene(container, callbacks = {}) {
     }
   }
   function updateHoverVisual() {
+    needsRender = true;
     rebuildGhost();
     const cell=hover;
     cursor.visible=Boolean(cell && tool); if(cell) cursor.position.set(cell.x+0.5,surfaceHeight(cell.x,cell.z)+0.02,cell.z+0.5);
@@ -651,7 +691,7 @@ export function createScene(container, callbacks = {}) {
     for(let i=0;i<=length;i++)cells.push({x:start.x+(axis==='x'?i*direction:0),z:start.z+(axis==='z'?i*direction:0)});
     return {cells,axis};
   }
-  function clearStrokePreview(){strokeLayer.visible=false;strokeSignature='';clearChildren(strokeLayer);}
+  function clearStrokePreview(){needsRender=true;strokeLayer.visible=false;strokeSignature='';clearChildren(strokeLayer);}
   function previewStroke(stroke){
     const signature=`${tool?.type}:${tool?.itemType}:${tool?.style}:${stroke.axis}:${stroke.cells.map(c=>cellKey(c.x,c.z)).join(';')}`;
     if(strokeSignature===signature)return;
@@ -747,6 +787,7 @@ export function createScene(container, callbacks = {}) {
   for(const [name,fn]of Object.entries(listeners))canvas.addEventListener(name,fn,{passive:false});
 
   function updateCamera() {
+    needsRender = true;
     const heightSpan=25/zoomLevel,aspect=width/height;
     camera.left=-heightSpan*aspect/2;camera.right=heightSpan*aspect/2;camera.top=heightSpan/2;camera.bottom=-heightSpan/2;
     const e=view==='top'?1.54:elevation, distance=42;
@@ -761,12 +802,14 @@ export function createScene(container, callbacks = {}) {
       if (!['wall','window','door'].includes(d.type)) continue;
       const normalX=Math.sin(angle(d.rotation)), normalZ=Math.cos(angle(d.rotation));
       const inFront=Math.abs(normalX)>0.7 ? (d.x+0.5-target.x)*(camera.position.x-target.x)>0 : (d.z+0.5-target.z)*(camera.position.z-target.z)>0;
-      group.scale.y=wallMode==='low'||(wallMode==='cutaway'&&(view==='top'||inFront))?0.13:1;
+      const scale = wallMode === 'low' || (wallMode === 'cutaway' && (view === 'top' || inFront)) ? 0.13 : 1;
+      if (group.scale.y !== scale) { group.scale.y = scale; wallsDirty = true; }
     }
     for(const group of objects.values()) {
       if(!['painting','clock'].includes(group.userData.data.type)) continue;
       const host=objects.get(group.userData.hostWallId);
-      group.visible=!host || host.scale.y>0.5;
+      const visible = !host || host.scale.y > 0.5;
+      if (group.visible !== visible) { group.visible = visible; wallsDirty = true; }
     }
   }
   function resize() {
@@ -822,9 +865,11 @@ export function createScene(container, callbacks = {}) {
     }
   }
 
-  function animate() {
-    if(disposed)return;
-    const now=performance.now(), dt=Math.min((now-lastTime)/1000,0.06);lastTime=now;
+  function draw(dt) {
+    if (disposed || (!needsRender && !game?.speed)) return;
+    refreshGeometry();
+    needsRender = false;
+    dt = Math.min(dt, 0.1);
     for(const group of people.values()) {
       const u=group.userData,d=u.data, tx=Number(d.x)+0.5,tz=Number(d.z)+0.5;
       const dx=tx-group.position.x,dz=tz-group.position.z,distance=Math.hypot(dx,dz),paused=game?.speed===0;
@@ -837,17 +882,21 @@ export function createScene(container, callbacks = {}) {
       u.indicator.visible=!u.isStaff&&(/wait|order|unhappy/.test(state));u.indicator.rotation.copy(camera.rotation);
 
     }
-    renderer.render(scene,camera);frame=requestAnimationFrame(animate);
+    renderer.render(scene, camera);
   }
-  frame=requestAnimationFrame(animate);
 
   return {
-    update(nextGame) {
+    draw,
+    update(nextGame, layout = true) {
       if(disposed)return;
       const replaced=game&&game!==nextGame;game=nextGame;
-      syncLand();syncFloors();syncObjects();syncDishwashers();syncPeople();syncTableProps();syncSupplies();
+      needsRender = true;
+      if (layout || replaced) {
+        syncLand(); syncFloors(); syncObjects(); updateCutaway();
+      } else if (view === 'hygiene') syncFloors();
+      syncDishwashers();syncPeople();syncTableProps();syncSupplies();
       if(replaced)for(const group of people.values())group.userData.resetPlacement=true;
-      updateCutaway();updateHoverVisual();
+      if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },
     setTool(nextTool) { onCancel();tool=nextTool;rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
     setRotation(value) { rotation=Number(value)||0;updateHoverVisual(); },
@@ -861,7 +910,7 @@ export function createScene(container, callbacks = {}) {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;cancelAnimationFrame(frame);observer.disconnect();onCancel();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

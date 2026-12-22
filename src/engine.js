@@ -1020,7 +1020,7 @@ export function getStats(game) {
 
 export function serialize(game) { return JSON.stringify(game); }
 
-function calendarInfo(game) {
+export function calendarInfo(game) {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const dayOfMonth = (game.day - 1) % 30 + 1, month = Math.floor((game.day - 1) / 30) % 12 + 1, year = Math.floor((game.day - 1) / 360) + 1;
   return { dayOfMonth, month, year, label: `${dayOfMonth} ${months[month - 1]}` };
