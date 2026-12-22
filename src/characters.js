@@ -131,18 +131,22 @@ export function createCharacter(data, isStaff = true) {
 
 function worldPoint(bone) { return new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld); }
 function worldOrientation(bone) { return new THREE.Quaternion().setFromRotationMatrix(bone.matrixWorld); }
+// During IK, update only the joint and its immediate follower when needed.
+// The full pose pass below updates held dishes after the wrist settles.
 function setWorldOrientation(bone, orientation) {
-  bone.quaternion.copy(worldOrientation(bone.parent).invert().multiply(orientation)); bone.updateWorldMatrix(false, true);
+  bone.quaternion.copy(worldOrientation(bone.parent).invert().multiply(orientation));
+  bone.updateWorldMatrix();
 }
 function turn(bone, radians, axis = new THREE.Vector3(1, 0, 0)) {
   const index = names[bone.name], localAxis = axis.clone().applyQuaternion(rest[index].orientation.clone().invert());
-  bone.quaternion.copy(rest[index].quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(localAxis, radians));
+  bone.quaternion.multiplyQuaternions(rest[index].quaternion, new THREE.Quaternion().setFromAxisAngle(localAxis, radians));
 }
 function aim(bone, target) {
-  const axis = new THREE.Vector3(0, 0, -1).applyQuaternion(worldOrientation(bone));
+  const orientation = worldOrientation(bone);
+  const axis = new THREE.Vector3(0, 0, -1).applyQuaternion(orientation);
   const direction = target.clone().sub(worldPoint(bone)).normalize();
   const delta = new THREE.Quaternion().setFromUnitVectors(axis.normalize(), direction);
-  setWorldOrientation(bone, delta.multiply(worldOrientation(bone)));
+  setWorldOrientation(bone, delta.multiply(orientation));
 }
 function solveLimb(upper, lower, end, target, bend) {
   const origin = worldPoint(upper), a = origin.distanceTo(worldPoint(lower)), b = worldPoint(lower).distanceTo(worldPoint(end));
@@ -150,7 +154,9 @@ function solveLimb(upper, lower, end, target, bend) {
   const along = (a * a - b * b + distance * distance) / (2 * distance);
   const normal = bend.clone().addScaledVector(direction, -bend.dot(direction)).normalize();
   const joint = origin.clone().addScaledVector(direction, along).addScaledVector(normal, Math.sqrt(Math.max(0, a * a - along * along)));
-  aim(upper, joint); aim(lower, origin.addScaledVector(direction, distance));
+  aim(upper, joint);
+  lower.updateWorldMatrix();
+  aim(lower, origin.addScaledVector(direction, distance));
 }
 function palmOrientation(side, direction, normal) {
   const localLong = new THREE.Vector3(0, 0, -1), localNormal = front.clone().applyQuaternion(rest[names[`hand${side}`]].orientation.clone().invert());
@@ -160,11 +166,14 @@ function palmOrientation(side, direction, normal) {
   };
   return basis(direction, normal).multiply(basis(localLong, localNormal).invert());
 }
-function twist(bone, angle) { bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), angle)); bone.updateWorldMatrix(false, true); }
+function twist(bone, angle) {
+  bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), angle));
+}
 function signedPalmTurn(bone, normal) {
-  const axis = new THREE.Vector3(0, 0, -1).applyQuaternion(worldOrientation(bone));
+  const orientation = worldOrientation(bone);
+  const axis = new THREE.Vector3(0, 0, -1).applyQuaternion(orientation);
   const local = front.clone().applyQuaternion(rest[names[bone.name]].orientation.clone().invert());
-  const current = local.applyQuaternion(worldOrientation(bone));
+  const current = local.applyQuaternion(orientation);
   current.addScaledVector(axis, -current.dot(axis)).normalize();
   const desired = normal.clone().addScaledVector(axis, -normal.dot(axis)).normalize();
   return Math.atan2(axis.dot(current.clone().cross(desired)), current.dot(desired));
@@ -182,8 +191,13 @@ function armContact(group, side, palm, normal, direction) {
   }
   solveLimb(upper, lower, hand, wrist, bend);
   // Share pronation along the arm rather than collapsing the wrist in one twist.
-  twist(upper, signedPalmTurn(lower, normal) * 0.35); aim(lower, wrist);
-  twist(lower, signedPalmTurn(lower, normal) * 0.65); setWorldOrientation(hand, orientation);
+  twist(upper, signedPalmTurn(lower, normal) * 0.35);
+  upper.updateWorldMatrix();
+  lower.updateWorldMatrix();
+  aim(lower, wrist);
+  twist(lower, signedPalmTurn(lower, normal) * 0.65);
+  lower.updateWorldMatrix();
+  setWorldOrientation(hand, orientation);
 }
 
 // Pretransform each weighted shoe point into its influencing bones' local
@@ -204,7 +218,6 @@ const sole = template.shoes.map(index => {
 
 function groundCharacter(group, support) {
   const u = group.userData;
-  group.updateWorldMatrix(true, true);
   let gap = Infinity;
   for (const weights of sole) {
     let x = 0, y = 0, z = 0;
@@ -692,6 +705,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (paused && motion.initialized && motion.context === context && !snap) {
     // Building a floor while paused may change the support plane. Preserve the
     // frozen local pose while keeping its soles on that edited surface.
+    group.updateWorldMatrix(true, true);
     groundCharacter(group, support); u.skeleton.update(); return;
   }
   const initial = snap || !motion.initialized || (paused && motion.context !== context);
@@ -777,7 +791,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   bones.root.position.x += -0.061 * pour - 0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
   turn(bones.spine, (service?.benchLean || 0) + (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
-  turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
+  if (!service) turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
     const desired = service.gaze || 0;
@@ -807,13 +821,15 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     turn(bones['forearm' + side], -0.12 - 0.05 * motion.walk - act * (0.115 + 0.025 * breath));
     twist(bones['forearm' + side], -sign * 0.9);
   }
-  group.updateWorldMatrix(true, true);
-
-
+  // Only the hips and legs feed the shoe contact solve. Grounding then
+  // updates the whole body at its corrected height before any arm reaches.
+  bones.pelvis.updateWorldMatrix(true, false);
+  bones.thighL.updateWorldMatrix(false, true);
+  bones.thighR.updateWorldMatrix(false, true);
   const heading = worldOrientation(group), forward = front.clone().applyQuaternion(heading);
   const ankleHeight = 0.097;
   for (const [side, sign, offset] of [['L', -1, 0], ['R', 1, 0.5]]) {
-    const restTarget = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, -0.005));
+    const restTarget = new THREE.Vector3(sign * 0.112, 0, -0.005).applyMatrix4(group.matrixWorld);
     restTarget.y = support(restTarget.x, restTarget.z) + ankleHeight;
     const step = (motion.cycle + offset) % 1, stance = step < 0.55;
     let foot = motion.feet[side];
@@ -861,7 +877,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
         if (stance) foot.plant.copy(target);
       }
     }
-    const seatedTarget = group.localToWorld(new THREE.Vector3(sign * 0.112, 0, 0.40));
+    const seatedTarget = new THREE.Vector3(sign * 0.112, 0, 0.40).applyMatrix4(group.matrixWorld);
     seatedTarget.y = support(seatedTarget.x, seatedTarget.z) + ankleHeight;
     if (service?.clearSeat) {
       // The last travelling heel cannot stay planted behind a cushion
