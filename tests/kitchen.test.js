@@ -56,7 +56,7 @@ test('the blade supports the patty, the free palm closes the bun and the final g
     updateCharacter(cook, { snap: i === 0, dt: 1 / 60,
       service: { clock: time + 15.25, action: 'cook', plating: pose } });
     if (time >= 0.5 && time <= 1.26) {
-      const point = tool.localToWorld(end.set(0, 0, 0.25));
+      const point = tool.getObjectByName('turner-blade').localToWorld(end.set(0, 0, 0));
       bladeError = Math.max(bladeError, point.distanceTo(pose.blade));
     }
     if (time >= 1.46 && time < 2.23) {

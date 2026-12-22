@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
+import { createCuisine } from '../src/cuisine.js';
+import { createGame, tick } from '../src/engine.js';
+import { hotRing } from '../src/kitchen.js';
+import { choreograph, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
+import { createHearth, createUtensils } from '../src/serviceProps.js';
+import { graspHandle, turner } from '../src/turner.js';
+import { workbench } from './fixtures/bench.js';
+
+test('the blade has a thin flat section, five open slots and a tang outside the food', t => {
+  const tool = new THREE.Group();
+  turner(tool, workbench(t));
+  tool.rotation.x = 0.31;
+  tool.updateMatrixWorld();
+  const blade = tool.getObjectByName('turner-blade'), origin = blade.getWorldPosition(new THREE.Vector3());
+  const box = new THREE.Box3().setFromObject(blade, true), size = box.getSize(new THREE.Vector3());
+  assert.ok(size.x > 0.085 && size.x < 0.09);
+  assert.ok(size.y > 0.002 && size.y < 0.003);
+  assert.ok(Math.abs(origin.y - box.getCenter(new THREE.Vector3()).y) < 1e-7);
+  for (let i = -5; i <= 5; i++) {
+    const start = origin.clone().add(new THREE.Vector3(i * 0.0065, 0.01, 0));
+    const ray = new THREE.Raycaster(start, new THREE.Vector3(0, -1, 0));
+    assert.equal(ray.intersectObject(blade).length > 0, i % 2 !== 0);
+  }
+  for (const part of tool.children) if (part !== blade) {
+    const bounds = new THREE.Box3().setFromObject(part, true);
+    assert.ok(origin.z - bounds.max.z > 0.09, 'rise behind the meat');
+  }
+});
+
+function shift(t, rate) {
+  const kit = workbench(t), scene = new THREE.Scene();
+  const game = createGame();
+  tick(game, 7.5);
+  const chef = game.staff[0], actor = createCharacter(chef, true, rate === 120), u = actor.userData;
+  createUtensils(kit)(actor, true);
+  u.stride = {};
+  const data = game.objects.find(o => o.type === 'stove'), source = new THREE.Group();
+  source.userData.data = data;
+  source.position.set(data.x + 0.5, 0.1, data.z + 0.5);
+  const objects = new Map([[data.id, source]]);
+  const cuisine = createCuisine(kit);
+  let patty;
+  const hearth = createHearth(scene, { ...kit, ...cuisine, clearChildren: group => group.clear(),
+    burgerParts(parent) {
+      const parts = cuisine.burgerParts(parent);
+      patty = parts[1];
+      return parts;
+    },
+  });
+  const blade = actor.getObjectByName('turner-blade');
+  t.after(() => { hearth.dispose(); u.disposeCharacter(); });
+  const previous = {}, dt = 1 / rate, tip = new THREE.Vector3();
+  let stamp, cooking = 0, carrying = 0, readyTicks = 0, step = 0, angle = 0, gap = 0, speed = 0;
+  for (let i = 0; i < 10.75 * rate; i++) {
+    if (i) tick(game, dt);
+    if (stamp !== game.elapsed) {
+      stamp = game.elapsed;
+      u.track = sampleRoute(u.track, chef, stamp);
+      u.plan = servicePlan(game, chef, id => game.objects.find(o => o.id === id), () => null);
+      hearth.update(game, objects, i === 0);
+    }
+    const time = game.elapsed + game.accumulator;
+    hearth.draw(time);
+    sampleStride(u.track, game.accumulator, u.stride, u.plan);
+    const frame = choreograph(u, actor.rotation.y, time, game.accumulator, dt, i === 0);
+    const place = updateCharacterPlacement(actor, { ...frame, y: 0.1, dt, interpolated: true, reset: i === 0 });
+    const pose = hearth.pose(chef.id);
+    frame.service.plating = pose;
+    updateCharacter(actor, { ...place, dt, moving: place.moving && frame.moving, support: () => 0.1, service: frame.service });
+    const ready = time >= 17.75 && time < 17.75 + 0.95 * dt;
+    if (ready) {
+      readyTicks++;
+      assert.equal(game.orders[0].state, 'ready');
+      assert.equal(pose, undefined);
+    }
+    const palms = {};
+    for (const side of ['L', 'R']) {
+      const hand = u.bones['hand' + side];
+      const palm = palms[side] = u.palms[side].clone().applyMatrix4(hand.matrixWorld);
+      if (time > 9.7) {
+        const distance = previous[side].distanceTo(palm);
+        if (ready) step = Math.max(step, distance);
+        speed = Math.max(speed, rate * distance);
+        const forearm = u.bones['forearm' + side].getWorldDirection(new THREE.Vector3());
+        angle = Math.max(angle, hand.getWorldDirection(tip).angleTo(forearm) * 180 / Math.PI);
+      }
+      previous[side] = palm;
+    }
+    if (!pose?.tool || u.motion.actionWeight !== 1) continue;
+    cooking++;
+    const center = blade.getWorldPosition(tip);
+    assert.ok(center.distanceTo(pose.blade) < 0.0001);
+    const hand = graspHandle('tool', false, pose.tool, pose.rotation);
+    gap = Math.max(gap, palms.R.distanceTo(hand.palm));
+    if (!pose.fold) {
+      const grip = graspHandle('pan', false, pose.grip, pose.gripRotation);
+      gap = Math.max(gap, palms.L.distanceTo(grip.palm));
+    } else if (pose.fold === 1) gap = Math.max(gap, palms.L.distanceTo(pose.cover));
+    if (time >= 15.75 && time < 16.44) {
+      carrying++;
+      assert.ok(Math.hypot(center.x - patty.position.x, center.z - patty.position.z) < 0.0001);
+      const bottom = patty.position.y + 0.9 * 0.046;
+      assert.ok(Math.abs(center.y + 0.0014 - bottom) < 0.0004, 'under the patty');
+      assert.ok(center.y > 0.1 + hotRing.y + 0.048);
+    }
+  }
+  assert.equal(readyTicks, 1);
+  assert.ok(cooking > rate * 6 && carrying > rate * 0.6);
+  assert.ok(gap < 0.001, 'palm gap ' + gap);
+  assert.ok(angle < 55, 'wrist bend ' + angle);
+  assert.ok(step < 0.021, 'ready frame jump ' + step);
+  assert.ok(speed < 5.5, 'palm speed ' + speed);
+}
+
+test('Alex closes the bun and steps back without snapping at the real ready tick', t => {
+  for (const hz of [30, 120, 240]) shift(t, hz);
+});

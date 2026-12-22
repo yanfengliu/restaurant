@@ -430,7 +430,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     characters.add(group);
     return group;
   }
-  const utensils = createUtensils({ box, cyl, softBox, material, palette });
+  const utensils = createUtensils(tools);
   const contacts = ambientContacts(scene);
   const rinse = createRinse(scene, lights);
   const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces });

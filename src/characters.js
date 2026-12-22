@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { configureCharacterMaterial } from './wardrobe.js';
 import { template, surfaceData, surfaceGeometry } from './characterSurface.js';
+import { graspHandle } from './turner.js';
 import { bitePose } from './cutlery.js';
 import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
 import asset from './assets/character.json' with { type: 'json' };
@@ -236,6 +237,33 @@ export function articulation(service, bitePhase, weight) {
   return weight * ((service.action === 'sandwich' ? 0.97 : 0.71) * open + amount * chewing);
 }
 
+// Relative placement within the hand stays fixed while raising the tool,
+// solving against the blade, and withdrawing at the end of the ticket.
+const turnerInHand = [false, true].map(flip => {
+  const grasp = graspHandle('tool', flip, new THREE.Vector3(), new THREE.Quaternion());
+  return { offset: grasp.palm, rotation: palmOrientation(grasp.side, grasp.direction, grasp.normal).invert() };
+});
+
+function skilletArms(group, pose, weight, forward) {
+  const m = group.userData.motion;
+  const pan = graspHandle('pan', pose.flip, pose.grip, pose.gripRotation);
+  const tool = graspHandle('tool', pose.flip, pose.tool, pose.rotation);
+  const fold = pose.fold;
+  if (fold) {
+    pan.palm.lerp(pose.cover, fold);
+    pan.palm.y += 0.108 * Math.sin(fold * Math.PI);
+    pan.normal.lerp(down, fold).normalize();
+    pan.direction.lerp(forward, fold).normalize();
+  }
+  for (const hand of [pan, tool]) {
+    m.elbows = hand === tool ? pose.spread : hand.spread;
+    reach(group, hand.side, weight, group.worldToLocal(hand.palm), hand.normal, hand.direction);
+  }
+  m.panCurl = pan.curl * (1 - smooth(fold, 0, 0.32));
+  m.toolCurl = tool.curl;
+  m.flip = pose.flip;
+}
+
 function serviceArms(group, heading, forward, distance, service) {
   const u = group.userData, m = u.motion;
   const { clock = 0, action = '', progress = 0, handoff = null } = service ?? {};
@@ -247,7 +275,6 @@ function serviceArms(group, heading, forward, distance, service) {
   m.bite = 0;
   m.sandwich = null;
   m.fork = null;
-  m.scoop = null;
   if (service?.resting && m.seated > 0.001) {
     // Brace against the upper legs, following their actual changing angle.
     // Move outward first so relaxed arms clear the knees during the rise.
@@ -355,37 +382,26 @@ function serviceArms(group, heading, forward, distance, service) {
       reach(group, 'R', weight, tool, normal, fingers);
       const spare = new THREE.Vector3(-0.28 - roll * 0.061, 1.034 + 0.012 * wave, 0.399);
       reach(group, 'L', weight, spare, down, forward);
-      // The ticket loses its cook at the ready tick. Keep the last free
-      // arm pose in the actor's frame while stepping back from the fryer.
-      m.fryRelease ??= ['upperArmL', 'forearmL', 'handL', 'upperArmR', 'forearmR', 'handR']
-        .map(name => ({ bone: u.bones[name], pose: new THREE.Quaternion() }));
-      for (const { bone, pose } of m.fryRelease) pose.copy(bone.quaternion);
-    } else if (active === 'fry' && m.fryRelease) {
-      for (const { bone, pose } of m.fryRelease) bone.quaternion.slerp(pose, weight);
     }
-    if (active === 'cook' || active === 'prep') {
-      const cutting = active === 'prep';
-      const flip = active === 'cook' && service?.flip;
-      const sign = flip ? -1 : 1;
-      const x = cutting ? 0.206 + 0.035 * Math.sin(stir) : 0.221 + 0.053 * Math.cos(stir);
-      const y = cutting ? 1.074 + 0.052 * chop : 1.142 + 0.013 * Math.cos(2 * stir);
-      const offHand = new THREE.Vector3(-sign * 0.138, 1.034, 0.515);
-      const toolHand = new THREE.Vector3(x * sign, y, 0.534 + 0.045 * Math.sin(stir));
-      const plating = service?.plating;
-      if (plating?.scoop) {
-        const tip = group.worldToLocal(plating.blade.clone());
-        const { slope, scoopYaw, scoop, fold } = plating;
-        const reach = 0.25 * Math.cos(slope);
-        tip.x -= reach * Math.sin(scoopYaw);
-        tip.y += 0.25 * Math.sin(slope);
-        tip.z -= reach * Math.cos(scoopYaw);
-        toolHand.lerp(tip, scoop);
-        offHand.lerp(group.worldToLocal(plating.cover.clone()), fold);
-        offHand.y += 0.096 * Math.sin(fold * Math.PI);
-        m.scoop = plating;
+    if (active === 'cook' && service?.plating?.tool) {
+      skilletArms(group, service.plating, weight, forward);
+    }
+    if (active === 'fry' || active === 'cook') {
+      if (action === active && service?.plating) {
+        // A ticket releases its cook on the ready tick. Blend out from
+        // these rotations instead of locking a hand to a vanished target.
+        m.workRelease ??= ['upperArmL', 'forearmL', 'handL', 'upperArmR', 'forearmR', 'handR']
+          .map(name => ({ bone: u.bones[name], pose: new THREE.Quaternion() }));
+        for (const { bone, pose } of m.workRelease) pose.copy(bone.quaternion);
+      } else if (m.workRelease) {
+        for (const { bone, pose } of m.workRelease) bone.quaternion.slerp(pose, weight);
       }
-      reach(group, flip ? 'R' : 'L', weight, offHand, down, forward);
-      reach(group, flip ? 'L' : 'R', weight, toolHand, flip ? right : left, forward);
+    }
+    if (active === 'prep') {
+      const offHand = new THREE.Vector3(-0.138, 1.034, 0.515);
+      const toolHand = new THREE.Vector3(0.206 + 0.035 * Math.sin(stir), 1.074 + 0.052 * chop, 0.534 + 0.045 * Math.sin(stir));
+      reach(group, 'L', weight, offHand, down, forward);
+      reach(group, 'R', weight, toolHand, left, forward);
     }
     if (active === 'write') {
       const pad = new THREE.Vector3(-0.093, 1.135 + wave * 0.005, 0.332);
@@ -548,12 +564,9 @@ function animateTools(group) {
       }
     }
     if (tool.name === 'cook') {
-      tool.rotation.y = (m.flip ? 1 : -1) * (0.056 + 0.121 * Math.cos(m.clock * 5.3));
-      tool.rotation.x = 0.326 + 0.04 * Math.cos(m.clock * 10.6);
-      if (m.scoop) {
-        tool.rotation.x = THREE.MathUtils.lerp(tool.rotation.x, m.scoop.slope, m.scoop.scoop);
-        tool.rotation.y = THREE.MathUtils.lerp(tool.rotation.y, m.scoop.scoopYaw, m.scoop.scoop);
-      }
+      const held = turnerInHand[Number(Boolean(m.flip))];
+      tool.quaternion.copy(group.quaternion).invert().multiply(worldOrientation(bone)).multiply(held.rotation);
+      tool.position.addScaledVector(held.offset.clone().applyQuaternion(tool.quaternion), -tool.scale.x);
     }
   }
 }
@@ -662,12 +675,12 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (action === 'cook') motion.flip = service.flip;
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
-  if (motion.gesture === 'fry') {
-    motion.fryBlend = initial ? Number(Boolean(active))
-      : clamp((motion.fryBlend || 0) + (active ? 2.48 : -2.86) * dt, 0, 1);
-    motion.actionWeight = smooth(motion.fryBlend, 0, 1);
+  if (motion.gesture === 'fry' || motion.gesture === 'cook') {
+    motion.workBlend = initial ? Number(Boolean(active))
+      : clamp((motion.workBlend || 0) + (active ? 2.48 : -2.86) * dt, 0, 1);
+    motion.actionWeight = smooth(motion.workBlend, 0, 1);
   } else {
-    motion.fryBlend = 0;
+    motion.workBlend = 0;
     motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
   }
   if (carrying && motion.touch > 0.6) motion.carry = 1;
@@ -701,7 +714,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const washing = service?.basin ? motion.actionWeight : 0;
   const reply = service?.conversation;
   const working = ['cook', 'prep', 'fry', 'clean'].includes(motion.gesture) ? motion.actionWeight : 0.31 * washing;
-  const finishing = (service?.plating?.lean || 0) * working;
+  // Match the lean to the same release as the elbows. Losing the order
+  // clears the target, but the upper body still has to travel back.
+  if (service?.plating || initial || motion.gesture !== 'cook') motion.workLean = service?.plating?.lean || 0;
+  const finishing = (motion.workLean || 0) * working;
   const pour = (service?.plating?.roll || 0) * working;
   const dining = service?.meal;
   const bitePhase = dining ? (service.progress % dining.interval) / dining.interval : 0;
@@ -840,9 +856,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
   if (motion.fork) gripR = 0.905 * motion.fork.grip;
   if (motion.curl) gripR = motion.curl;
-  if (hold === 'prep' || hold === 'cook') {
-    if (hold === 'cook' && motion.flip) gripL = w * 0.85;
-    else gripR = w * 0.85;
+  if (hold === 'prep') gripR = w * 0.85;
+  if (hold === 'cook') {
+    const pan = w * (motion.panCurl || 0), tool = w * (motion.toolCurl || 0);
+    gripL = motion.flip ? tool : pan;
+    gripR = motion.flip ? pan : tool;
   }
   if (hold === 'fry') gripR = 0.92 * w * (service?.plating?.hold || 0);
   if (hold === 'sandwich') gripL = gripR = 0.31 * w;

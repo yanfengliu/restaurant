@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ITEMS } from './catalog.js';
 import { SKILLET } from './skillet.js';
+import { workPan, liftBurger } from './cookMotion.js';
 
 const sides = [-1, 1];
 const halfPi = Math.PI / 2;
@@ -39,7 +40,8 @@ export function panPlacement(station, cook) {
 // Assembly takes the last 2.35 seconds of a committed order. Position the
 // lower bun and dressed crown on the pass, move the patty on the spatula,
 // close the sandwich and centre it. All poses are world-space, in metres.
-export function plateBurger(parts, pan, plate, rotation, remaining, pose) {
+export function plateBurger(parts, pan, plate, rotation, remaining, pose, approach) {
+  workPan(pose, pan, approach?.yaw ?? rotation, approach?.flip || false, remaining, 0.0306, true);
   const [heel, patty, top] = parts;
   const smooth = THREE.MathUtils.smoothstep;
   const time = 2.35 - remaining;
@@ -50,6 +52,7 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose) {
   const dx = Math.cos(rotation) * offset, dz = -Math.sin(rotation) * offset;
   heel.position.copy(plate);
   heel.position.x -= dx; heel.position.z -= dz;
+  patty.rotation.set(0, rotation, 0);
   patty.position.copy(pan);
   // The underside of the patty is 46 mm above the plate at full size.
   patty.position.y += SKILLET.floorY - 0.9 * 0.046;
@@ -59,17 +62,9 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose) {
   top.position.x += dx * 2 * (1 - close);
   top.position.z += dz * 2 * (1 - close);
   top.position.y += 0.157 * Math.sin(close * Math.PI) - 0.056 * (1 - close);
-  pose.scoop = smooth(time, 0, 0.34);
-  pose.fold = smooth(time, 0.633, 1.30);
-  pose.scoopYaw = -0.46 * lift;
-  pose.slope = 0.31 + 0.051 * Math.sin(lift * Math.PI);
-  pose.blade.copy(patty.position);
-  pose.blade.y += 0.037 + 0.053 * smooth(time, 1.109, 1.54);
-  pose.blade.x -= Math.cos(rotation) * 0.186 * smooth(time, 1.111, 1.6);
-  pose.blade.z += Math.sin(rotation) * 0.186 * smooth(time, 1.111, 1.6);
+  liftBurger(pose, pan, patty, time, lift);
   pose.cover.copy(top.position);
   pose.cover.y += 0.167 + 0.051 * smooth(time, 2.1, 2.35);
-  pose.lean = smooth(time, 0.525, 1.23);
 }
 
 // The game reserves cabinet capacity before a busser picks anything up.

@@ -3,13 +3,16 @@ import { FRYER } from './fryer.js';
 import { fryStation } from './fryMotion.js';
 import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { skillet, skilletGrip, SKILLET } from './skillet.js';
+import { setTurner, workPan } from './cookMotion.js';
+import { turner } from './turner.js';
 import { RECIPES } from './catalog.js';
 
 export const padAngle = -0.27, pencilAngle = -1.02;
 export const paperHeight = 0.0455;
 
 // All offsets are metres from the palm. Local +Z points away from the actor.
-export function createUtensils({ box, cyl, softBox, material, palette }) {
+export function createUtensils(kit) {
+  const { box, cyl, softBox, material, palette } = kit;
   const { steel, darkwood, enamel, brass, cream, white } = palette;
   return function utensils(group, staff) {
     const tools = [];
@@ -41,12 +44,7 @@ export function createUtensils({ box, cyl, softBox, material, palette }) {
       cyl(pencil, 0.00055, 0.004, palette.black, -0.012, -0.091, 0, 6, 0.002);
       cyl(pencil, 0.0066, 0.012, brass, -0.012, 0.066, 0, 8);
 
-      const spatula = hand('cook');
-      spatula.rotation.order = 'YXZ';
-      spatula.rotation.x = 0.33;
-      softBox(spatula, 0.032, 0.022, 0.162, 0.008, darkwood, 0, 0, 0.012);
-      box(spatula, 0.016, 0.008, 0.126, steel, 0, 0, 0.142);
-      softBox(spatula, 0.074, 0.009, 0.109, 0.004, steel, 0, 0, 0.25);
+      turner(hand('cook'), kit);
       const knife = hand('prep');
       softBox(knife, 0.022, 0.032, 0.126, 0.008, darkwood, 0, 0, 0);
       box(knife, 0.005, 0.048, 0.174, steel, 0, -0.02, 0.14);
@@ -208,11 +206,12 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
         continue;
       }
       loadFood(record, order.recipeId);
+      record.approach = placement;
+      poses.set(cook.id, record.pose);
       if (record.parts) {
         record.ingredients.position.set(0, 0, 0);
         record.ingredients.rotation.set(0, 0, 0);
         for (const mesh of record.parts) mesh.rotation.y = record.rotation;
-        if (Math.cos(record.rotation - placement.yaw) > 0.99) poses.set(cook.id, record.pose);
       } else {
         record.ingredients.position.copy(record.pan.position);
         record.ingredients.rotation.copy(record.pan.rotation);
@@ -236,7 +235,12 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       }
       p.ingredients.visible = p.active;
       if (p.fryer?.draw(p.active, clock - p.start, p.end - clock)) moved = true;
-      if (p.parts) plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose);
+      if (p.parts) {
+        plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose, p.approach);
+      } else if (p.active && !p.frying) {
+        workPan(p.pose, p.pan.position, p.approach.yaw, p.approach.flip, p.end - clock, 0.018);
+        setTurner(p.pose);
+      }
       if (p.active && !p.frying && !glow.intensity) {
         glow.intensity = 0.18 * p.jets.scale.y;
         glow.position.copy(p.pan.position); glow.position.y += SKILLET.portY + 0.008;
