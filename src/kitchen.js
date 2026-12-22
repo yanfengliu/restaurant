@@ -51,14 +51,17 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose, approa
   const reach = smooth(time, 1.423, 1.91);
   const centre = smooth(time, 1.81, 2.23);
   const offset = (1 - centre) * 0.07;
-  const dx = Math.cos(rotation) * offset, dz = -Math.sin(rotation) * offset;
+  // Place the halves side by side from the cook's approach. From the
+  // right, the crown would otherwise block the turner on the way out.
+  const { flip } = pose, across = flip ? rotation - Math.PI / 2 : rotation;
+  const dx = Math.cos(across) * offset, dz = -Math.sin(across) * offset;
   heel.position.copy(plate);
   heel.position.x -= dx; heel.position.z -= dz;
   // Both halves lean on the sloped porcelain. The heel rolls back onto
   // its flat base as the cook slides it towards the middle of the plate.
   const rim = smooth(offset, 0.035, 0.061);
   const settle = -rim * (0.01 + Math.max(0, offset - 0.063) * 3.5);
-  heel.rotation.set(0, rotation, settle, 'YXZ');
+  heel.rotation.set(flip ? -settle : 0, rotation, flip ? 0 : settle, 'YXZ');
   heel.position.y += rim * 0.00008 + Math.max(0, offset - 0.0637) * 0.171;
   patty.rotation.set(0, rotation, 0);
   patty.position.copy(pan);
@@ -69,12 +72,17 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose, approa
   // Clear the meat and the steel before moving the crown across.
   top.position.x += dx * 2 * (1 - reach);
   top.position.z += dz * 2 * (1 - reach);
-  top.rotation.set(0, rotation, 0.086 * (1 - close), 'YXZ');
+  const tilt = 0.086 * (1 - close);
+  top.rotation.set(flip ? -tilt : 0, rotation, flip ? 0 : tilt, 'YXZ');
   top.position.y = plate.y + 0.139 * Math.sin(close * Math.PI) - 0.02218 * (1 - close);
   top.position.y += (heel.position.y - plate.y) * close;
   liftBurger(pose, pan, patty, time, lift);
-  patty.rotateZ(settle * smooth(time, 1.433, 1.595));
-  pose.cover.set(0, crownTop + 0.021 + 0.051 * smooth(time, 2.1, 2.35), 0.026)
+  const rest = settle * smooth(time, 1.433, 1.595);
+  if (flip) patty.rotateX(-rest);
+  else patty.rotateZ(rest);
+  // Approach the outer half of the crown, clear of the hot patty.
+  const outside = 0.012 * (1 - reach);
+  pose.cover.set(flip ? 0.026 : outside, crownTop + 0.021 + 0.051 * smooth(time, 2.1, 2.35), flip ? outside : 0.026)
     .applyQuaternion(top.quaternion).add(top.position);
 }
 

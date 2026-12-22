@@ -49,22 +49,24 @@ export function liftBurger(pose, pan, patty, time, lift) {
   const clear = smooth(time, 1.36, 1.68);
   const reset = smooth(time, 1.57, 2.18);
   const tip = 0.61 * (1 - slide);
-  // Come in across the near edge with the elbow open. Straightening the
-  // blade during withdrawal keeps the handle clear of the dressed crown.
+  // Keep the working edge under the patty. As the other hand reaches
+  // for the crown, fan the handle out to the cook's free side.
   const sign = pose.flip ? -1 : 1;
   const draw = Math.sin(reset * Math.PI);
-  const swivel = sign * (-0.46 + 0.155 * slide + 0.411 * pull - 0.567 * reset - 0.491 * draw);
+  const swivel = sign * MathUtils.lerp(-0.46 + 0.155 * slide - 0.25 * lift - 0.21 * pull, -0.46, reset);
+  // Rock the tang over the skillet grip as the leading edge leaves the heel.
+  const rock = 0.17 * smooth(time, 1.27, 1.37) * (1 - smooth(time, 1.41, 1.55));
   const open = 0.58 * (1 - slide) + 0.71 * smooth(time, 1.07, 1.3) -
     0.134 * smooth(time, 1.51, 1.72) - 0.32 * reset;
   // Advance the leading edge at pan height. The meat tips onto the far
   // edge as the blade slips underneath, then settles onto the steel.
-  const toward = pose.yaw + swivel;
+  const toward = pose.yaw + sign * (-0.46 + 0.155 * slide + 0.411 * pull - 0.567 * reset - 0.491 * draw);
   const standOff = 0.141 * (1 - slide);
   const settled = smooth(time, 1.433, 1.595);
   const liftOff = 0.0032 * (1 - lift) + 0.0215 * lift;
   const support = patty.position.clone();
-  support.y += pattyBottom - 0.0016 + liftOff;
-  const lateral = -sign * 0.03 * smooth(time, 1.05, 1.284);
+  support.y += pattyBottom - 0.0016 + liftOff + 0.014 * Math.sin(rock);
+  const lateral = -sign * 0.018 * smooth(time, 1.18, 1.35);
   support.add(new Vector3(lateral, 0.06 * Math.sin(tip) + (1 - lower) * 0.062 + 0.104 * clear,
     -standOff - 0.16 * pull).applyAxisAngle(up, toward));
   patty.position.y += liftOff * (slide - settled);
@@ -78,11 +80,11 @@ export function liftBurger(pose, pan, patty, time, lift) {
     support.lerp(withdrawn, reset);
   }
   pose.blade.lerp(support, gather);
-  pose.slope = MathUtils.lerp(pose.slope, bladeSlope + tip + 0.117 * reset - 0.109 * draw, gather);
+  pose.slope = MathUtils.lerp(pose.slope, bladeSlope + tip + rock + 0.117 * reset - 0.109 * draw, gather);
   pose.scoopYaw = MathUtils.lerp(pose.scoopYaw, swivel, gather);
   pose.spread += gather * open;
   const stand = 0.11 + 0.22 * slide + 0.79 * smooth(time, 0.67, 1.31) - 0.124 * reset;
-  pose.lean = MathUtils.lerp(pose.lean, stand, gather);
   pose.fold = smooth(time, 0.54, 1.28);
+  pose.lean = MathUtils.lerp(pose.lean, stand + (pose.flip ? 0.15 * pose.fold : 0), gather);
   setTurner(pose);
 }

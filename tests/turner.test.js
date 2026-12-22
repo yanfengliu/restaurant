@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
 import { createCuisine } from '../src/cuisine.js';
 import { createGame, tick } from '../src/engine.js';
-import { hotRing, panPlacement } from '../src/kitchen.js';
+import { hotRing, panPlacement, pass, plateBurger } from '../src/kitchen.js';
 import { workPan, setTurner } from '../src/cookMotion.js';
 import { SKILLET, skillet } from '../src/skillet.js';
 import { choreograph, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
@@ -86,6 +86,44 @@ test('thumb and three fingertip pads meet both wooden grips on either side of th
         }
         assert.ok(contacts >= 4, kind + ' pads in contact ' + contacts);
       }
+    }
+  }
+});
+
+test('the turner clears the opposite elbow as the other hand closes the burger', t => {
+  const actor = createCharacter({ name: 'Alex', role: 'chef' }), u = actor.userData;
+  t.after(() => u.disposeCharacter());
+  const parts = createCuisine(workbench(t)).burgerParts(new THREE.Group());
+  const plate = new THREE.Vector3().copy(pass), point = new THREE.Vector3();
+  const palm = side => point.copy(u.palms[side]).applyMatrix4(u.bones['hand' + side].matrixWorld);
+  const local = new THREE.Matrix4();
+  const across = j => u.mesh.getVertexPosition(j, point).applyMatrix4(local).x;
+  const { skinIndex } = u.mesh.geometry.attributes, arms = { L: [], R: [] };
+  for (let i = 0; i < skinIndex.count; i++) {
+    const name = u.skeleton.bones[skinIndex.getX(i)].name;
+    if (/^(upperArm|forearm|hand)[LR]$/.test(name)) arms[name.at(-1)].push(i);
+  }
+  assert.ok(arms.L.length && arms.R.length);
+  for (const [x, z] of [[0, 1], [1, 0]]) {
+    const approach = panPlacement({ x: 0, z: 0 }, { x, z });
+    const { yaw, flip, offset } = approach;
+    actor.position.set(x, 0, z);
+    actor.rotation.y = yaw + Math.PI;
+    const pose = { blade: new THREE.Vector3(), cover: new THREE.Vector3() };
+    for (let i = 0; i <= 2.35 * 60; i++) {
+      const remaining = 2.35 - i / 60;
+      plateBurger(parts, offset, plate, 0, remaining, pose, approach);
+      updateCharacter(actor, { snap: !i, dt: 1 / 60, support: () => 0,
+        service: { clock: 10 - remaining, action: 'cook', plating: pose, flip } });
+      const hand = graspHandle('tool', flip, pose.tool, pose.rotation);
+      assert.ok(palm(hand.side).distanceTo(hand.palm) < 0.001, 'turner grip');
+      if (pose.fold === 1) assert.ok(palm(flip ? 'R' : 'L').distanceTo(pose.cover) < 0.001, 'crown');
+      // Compare the skinned sleeves, forearms and fingers in the cook's frame.
+      local.copy(actor.matrixWorld).invert().multiply(u.mesh.matrixWorld);
+      let left = -Infinity, right = Infinity;
+      for (const j of arms.L) left = Math.max(left, across(j));
+      for (const j of arms.R) right = Math.min(right, across(j));
+      assert.ok(right > left, 'crossed arms with ' + remaining + ' s left');
     }
   }
 });

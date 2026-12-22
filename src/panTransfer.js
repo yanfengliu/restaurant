@@ -131,7 +131,8 @@ export function plateEntree(p, clock) {
   p.burner.quaternion.multiply(p.source.quaternion);
   pose.gripRotation.multiplyQuaternions(pan.quaternion, p.grip.quaternion);
   pose.grip.copy(SKILLET.grip).applyQuaternion(pose.gripRotation).add(pan.position);
-  pose.lean = lerp(pose.lean, 0.207, lift);
+  // From the side the blade travels farther toward the lip of the bowl.
+  pose.lean = lerp(pose.lean, flip ? 0.43 : 0.207, lift);
   pose.spread = lerp(pose.spread, 0.36, push);
   const guide = offset.set(0, 0.131 + 0.03 * tip, 0).addScaledVector(direction, -0.052 + 0.2 * smooth(t, 1.04, 1.76));
   guide.applyQuaternion(pivot).add(pan.position);

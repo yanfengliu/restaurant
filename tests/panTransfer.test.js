@@ -10,14 +10,14 @@ import { graspHandle } from '../src/turner.js';
 import { createCharacter, updateCharacter } from '../src/characters.js';
 
 const vector = (...args) => new THREE.Vector3(...args);
-function station(t, recipe, angle) {
+function station(t, recipe, angle, side = 0) {
   const kit = workbench(t);
   const source = new THREE.Group(), ingredients = new THREE.Group();
   const { pan, grip, burner } = skillet(kit);
-  const rotation = angle * Math.PI / 180;
+  const rotation = angle * Math.PI / 180, yaw = rotation + side * Math.PI / 2;
   source.rotation.y = rotation;
   const approach = panPlacement({ x: 0, z: 0, rotation: angle },
-    { x: Math.round(Math.sin(rotation)), z: Math.round(Math.cos(rotation)) });
+    { x: Math.round(Math.sin(yaw)), z: Math.round(Math.cos(yaw)) });
   grip.rotation.y = skilletGrip(approach, angle);
   const pose = { blade: vector(), cover: vector() };
   const plate = vector().copy(pass).applyQuaternion(source.quaternion);
@@ -69,13 +69,13 @@ test('the tilted skillet keeps its trivet on the range and food lands in the cor
   }
 });
 
-test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate', t => {
+test('both grips stay reachable on either side of the stove as Alex guides the pan', t => {
   const actor = createCharacter({ name: 'Alex', role: 'chef' }), u = actor.userData;
-  actor.position.z = 1;
-  actor.rotation.y = Math.PI;
   t.after(() => u.disposeCharacter());
-  for (const recipe of ['pasta', 'chef-special']) {
-    const p = station(t, recipe, 0);
+  for (const recipe of ['pasta', 'risotto', 'chef-special']) for (const side of [0, 1]) {
+    const p = station(t, recipe, 0, side), { yaw, flip } = p.approach;
+    actor.position.set(side, 0, 1 - side);
+    actor.rotation.y = yaw + Math.PI;
     let gap = 0, angle = 0, turn = 0;
     const previous = {};
     for (let i = 0; i <= 360; i++) {
@@ -83,9 +83,9 @@ test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate'
       plateEntree(p, clock);
       const hand = p.pose;
       updateCharacter(actor, { snap: !i, dt: 1 / 120, support: () => 0,
-        service: { clock, action: 'cook', plating: hand } });
-      for (const grip of [graspHandle('pan', false, hand.grip, hand.gripRotation),
-        graspHandle('tool', false, hand.tool, hand.rotation)]) {
+        service: { clock, action: 'cook', plating: hand, flip } });
+      for (const grip of [graspHandle('pan', flip, hand.grip, hand.gripRotation),
+        graspHandle('tool', flip, hand.tool, hand.rotation)]) {
         const wrist = u.bones['hand' + grip.side], forearm = u.bones['forearm' + grip.side];
         if (i) turn = Math.max(turn, previous[grip.side].angleTo(forearm.quaternion));
         previous[grip.side] = forearm.quaternion.clone();
