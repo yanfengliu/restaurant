@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { gripFingers } from './fixtures/hand.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { workbench } from './fixtures/bench.js';
@@ -70,6 +71,7 @@ test('the second guest takes the table fork, twirls pasta, eats four bites and s
   u.stride = {};
   guest.rotation.y = Math.PI / 2;
   const { position, skinIndex } = u.mesh.geometry.attributes;
+  const pinch = gripFingers(u.mesh.geometry, 'R');
   const left = u.skeleton.bones.indexOf(u.bones.handL);
   const right = u.skeleton.bones.indexOf(u.bones.handR);
   const arms = new Set([left, right, ...['forearmL', 'forearmR'].map(name => u.skeleton.bones.indexOf(u.bones[name]))]);
@@ -119,10 +121,10 @@ test('the second guest takes the table fork, twirls pasta, eats four bites and s
       if (Math.abs(p.x) < 0.47 && Math.abs(p.z) < 0.47) {
         assert.ok(p.y > -0.002 || p.y < -0.085, 'arms clear the table at ' + clock);
       }
-      if (pose.grip < 0.99 || skinIndex.getX(j) !== right || position.getX(j) < 0.37 || position.getY(j) > 0.78) continue;
+      if (pose.grip < 0.99 || !(pinch.thumb.has(j) || pinch.index.has(j))) continue;
       u.mesh.getVertexPosition(j, p).applyMatrix4(toFork);
       const d = Math.hypot(p.x, p.y, Math.max(0, -0.0295 - p.z, p.z - 0.12));
-      if (position.getX(j) > 0.393) thumb = Math.min(thumb, d);
+      if (pinch.thumb.has(j)) thumb = Math.min(thumb, d);
       else index = Math.min(index, d);
     }
     if (pose.grip >= 0.99 && pose.hold > 0) {

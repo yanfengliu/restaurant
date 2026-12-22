@@ -63,12 +63,13 @@ for sign in [-1, 1]:
     upper = point((sign*0.268, 0.0, 1.22), (0.064, 0.068), shoulder)
     elbow = point((sign*0.305, -0.003, 1.07), (0.052, 0.05), upper)
     lower = point((sign*0.327, -0.012, 0.94), (0.053, 0.051), elbow)
-    wrist = point((sign*0.345, -0.018, 0.825), (0.033, 0.031), lower)
-    palm = point((sign*0.35, -0.024, 0.777), (0.046, 0.025), wrist)
-    fingers = point((sign*0.352, -0.03, 0.722), (0.039, 0.022), palm)
-    point((sign*0.353, -0.03, 0.70), (0.026, 0.018), fingers)
-    thumb = point((sign*0.312, -0.04, 0.773), (0.018, 0.018), palm)
-    point((sign*0.299, -0.049, 0.741), (0.014, 0.014), thumb)
+    wrist = point((sign*0.345, -0.018, 0.825), (0.024, 0.028), lower)
+    # The procedural hand grows out of this closed skinned support. Keep
+    # the palm and wrist within its pads. Fingers and the single opposing
+    # thumb are posed together in wardrobe.js.
+    palm = point((sign*0.349, -0.024, 0.777), (0.017, 0.032), wrist)
+    knuckles = point((sign*0.349, -0.03, 0.741), (0.017, 0.032), palm)
+    point((sign*0.350, -0.031, 0.716), (0.012, 0.02), knuckles)
     leg_top = point((sign*0.095, 0.012, 0.835), (0.088, 0.097), hip)
     thigh = point((sign*0.103, 0.005, 0.67), (0.082, 0.085), leg_top)
     knee = point((sign*0.109, -0.005, 0.47), (0.058, 0.064), thigh)

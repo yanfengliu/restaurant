@@ -401,6 +401,17 @@ function tailor(template, style, detail) {
     }
   }
 
+  // Capture the closed position while each finger ring still has a clear
+  // identity. Fingers can overlap in the bind pose near the thumb joint.
+  function grip(joint, draw) {
+    const first = positions.length, offsets = [];
+    draw(([x, y, z], [a, b, c], color) => {
+      offsets.push((a - x) / 1000, (b - y) / 1000, (c - z) / 1000);
+      return [x, y, z, color, joint];
+    });
+    mesh[joint] = { first, offsets };
+  }
+
   function finish() {
     blink.length = normals.length = positions.length;
     normals.fill(0, template.positions.length);
@@ -449,7 +460,7 @@ function tailor(template, style, detail) {
     mesh.finish = finishData.slice(0, positions.length);
     return mesh;
   }
-  return { surface, oval, strand, eye, roughness, finish, setScalp };
+  return { surface, oval, strand, grip, eye, roughness, finish, setScalp };
 }
 
 const gaussian = (x, y = 0) => Math.exp(-x * x - y * y);
@@ -1477,32 +1488,67 @@ function guestOutfit({ surface, oval, strand }, { shirt, cut, formal }, fit) {
   }
 }
 
-function fingertips({ surface, strand }, { skin }) {
-  // In the open bind pose the palms face forward, so a thumb belongs
-  // on the outboard edge. The nails sit on the back of each curl.
-  // Keep the support plane at 26 mm anterior to each palm. Knuckles and pads
-  // follow the existing hand bone and curl into the plane towards the tips.
+function fingertips({ surface, grip }, { skin }) {
+  // Both poses use the same six corners per section. Carry the pad and
+  // nail around each bend while keeping the roots inside the serving palm.
   const warm = tint(skin, new Color('#df7560'), 0.22);
   const nails = tint(skin, linen, 0.07);
-  const digits = [[318, 657, 41, 10], [340, 649, 37, 10], [362, 658, 33, 9.3], [381, 674, 29, 8.5]];
-  for (const s of sides) {
-    const bone = s < 0 ? 'handL' : 'handR';
-    for (const [x, tip, z, width] of digits) {
-      surface(6, 6, (i, u) => {
-        if (i === 0 && u) return null;
-        const r = width * [0, 0.79, 0.92, 0.99, 1.09, 0.83][i];
-        const center = 350 - (x - 350) * [1.21, 1.2, 1.17, 1.06, 0.90, 0.75][i];
-        const y = [tip, tip + 4, tip + 15, tip + 33, 716, 744][i];
-        const depth = z + [12, 9, 4, 0, -2, -5][i] + (x > 370 && i < 2 ? 6 : 0);
-        const a = tau * u;
-        const nail = i > 0 && i < 3 && cos(a) < -0.35;
+  // From index to little finger, in millimetres. Each row gives the open
+  // spread, depth, width and heights, then the closed X and Y/Z path.
+  const digits = [
+    [32, 41, 10, [657, 661, 672, 690, 716, 744], 377.5, [[738, 89], [733, 85], [723, 76], [704, 61], [715, 41]]],
+    [10, 37, 10, [649, 653, 664, 682, 716, 744], 359, [[740, 89], [735, 85], [724, 76], [702, 62], [714, 40]]],
+    [-12, 33, 9.3, [658, 662, 673, 691, 716, 744], 339, [[732, 85], [727, 81], [717, 73], [704, 59], [715, 36]]],
+    [-31, 29, 8.5, [674, 678, 689, 701, 722, 744], 319, [[719, 72], [715, 69], [706, 61], [704, 47], [718, 31]]],
+  ];
+  const profile = [[1.065, 18, 0], [1.065, 12, 0.79], [1.065, 2, 0.92], [1.01, -6, 0.99], [0.90, -7, 1.01], [0.75, -5, 0.83]];
+
+  function section(points, thumb = false) {
+    const x = new Vector3(), y = new Vector3(0, 0, 1), axis = new Vector3();
+    const last = points.length - 1;
+    return (i, u, r) => {
+      if (!u) {
+        // The fingers run tip to palm. Keep their lateral axes parallel
+        // across the knuckles. The opposing thumb sweeps base to tip.
+        axis.fromArray(points[Math.min(i + 1, last)]).sub(x.fromArray(points[Math.max(0, i - 1)]));
+        if (!thumb) {
+          if (i === last) axis.set(0, -1, 0);
+          else axis.negate();
+          y.crossVectors(axis, x.set(1, 0, 0));
+        }
+        x.crossVectors(y, axis).normalize();
+        y.crossVectors(axis, x).normalize();
+      }
+      const theta = tau * (thumb ? u : 0.25 - u);
+      const a = r * cos(theta), b = r * sin(theta) * (thumb ? 0.90 : 1.16);
+      const [cx, cy, cz] = points[i];
+      return [cx + x.x * a + y.x * b, cy + x.y * a + y.y * b, cz + x.z * a + y.z * b];
+    };
+  }
+
+  for (const s of sides) grip(s < 0 ? 'handL' : 'handR', pad => {
+    for (const [spread, depth, width, heights, center, curl] of digits) {
+      const open = profile.map(([scale, dz], i) => [s * (350 + spread * scale), heights[i], depth + dz]);
+      const closed = curl.map(([y, z], i) => [s * (i === 4 ? 350 + 0.91 * spread : center), y, z]);
+      closed.push(open[5]);
+      const start = section(open), end = section(closed);
+      surface(profile.length, 6, (i, u) => {
+        if (!i && u) return null;
+        const r = width * profile[i][2];
+        const nail = i > 0 && i < 3 && cos(tau * u) < -0.35;
         const color = nail ? nails : shade(i === 3 || i === 0 ? warm : skin, i === 4 ? 0.90 : 1);
-        return [s * center + r * sin(a), y, depth + r * 1.16 * cos(a), color, bone];
+        return pad(start(i, u, r), end(i, u, r), color);
       });
     }
-    strand([[381 * s, 784, 41, 12], [399 * s, 762, 44, 15], [407 * s, 738, 47, 13],
-      [407 * s, 721, 50, 10], [402 * s, 714, 52, 0]], warm, 0.90, 6, bone);
-  }
+    const root = [370 * s, 778, 33];
+    const start = section([root, [397 * s, 761, 44], [407 * s, 738, 47], [407 * s, 721, 50], [402 * s, 714, 52]], true);
+    const end = section([root, [392 * s, 766, 44], [394 * s, 754, 67], [376 * s, 749, 84], [370 * s, 748, 85]], true);
+    surface(5, 6, (i, u) => {
+      if (i === 4 && u) return null;
+      const r = [11, 15, 13, 10, 0][i];
+      return pad(start(i, u, r), end(i, u, r), i === 3 && sin(tau * u) < -0.35 ? nails : warm);
+    });
+  });
 }
 
 function clothes(model, style) {

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { gripFingers } from './fixtures/hand.js';
 import assert from 'node:assert/strict';
 import { createGame, tick } from '../src/engine.js';
 import * as THREE from 'three';
@@ -70,8 +71,7 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
   const [pad, pencil] = u.tools.filter(tool => tool.name === 'write');
   const graphite = pencil.children.find(part => part.position.y < -0.09);
   const tip = new THREE.Vector3(0, -graphite.geometry.parameters.height / 2, 0);
-  const { position, skinIndex } = u.mesh.geometry.attributes;
-  const bone = u.skeleton.bones.indexOf(u.bones.handR);
+  const { thumb, index } = gripFingers(u.mesh.geometry, 'R');
   const p = new THREE.Vector3();
   let last, contacts = 0, lifted = false, pinched = false;
   for (let i = 0; i < 338; i++) {
@@ -101,11 +101,10 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     // Measure skinned, morphed fingertips in the shaft's own coordinates.
     const shaft = pencil.children[0];
     const gap = [Infinity, Infinity];
-    for (let j = 0; j < position.count; j++) {
-      if (skinIndex.getX(j) !== bone || position.getX(j) <= 0.37) continue;
+    for (const j of [...thumb, ...index]) {
       shaft.worldToLocal(u.mesh.localToWorld(u.mesh.getVertexPosition(j, p)));
       if (Math.abs(p.y) > shaft.geometry.parameters.height / 2) continue;
-      const digit = position.getX(j) > 0.393 ? 0 : 1;
+      const digit = thumb.has(j) ? 0 : 1;
       gap[digit] = Math.min(gap[digit], Math.hypot(p.x, p.z));
     }
     for (const distance of gap) assert.ok(Math.abs(distance - shaft.geometry.parameters.radiusBottom) < 0.002);

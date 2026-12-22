@@ -192,10 +192,15 @@ const unrelated=structuredClone(asset),bad=retained.rejectedInput;
 assert.equal(bad.assetSHA256,'8b8a72446cd913434c644991033b0daf1f0d777e5cd42e9864ccbe003bb6cc4b');
 assert.equal(bad.sourceSHA256,'bc8996306c016b4cb83305407bcfc2029eaa6e5535e10ff81ef7d55136852027');
 for(const row of bad.vertices){
-  assert.deepEqual(asset.positions.slice(row.index*3,row.index*3+3),row.position);
+  // The historical index belongs to the rejected export. Changing the
+  // number of hand vertices renumbers even unchanged trouser vertices.
+  const matches=[];
+  for(let i=0;i<asset.positions.length;i+=3)if(row.position.every((p,k)=>p===asset.positions[i+k]))matches.push(i/3);
+  assert.equal(matches.length,1,'the exact rejected garment point must still exist and be unique');
+  const [index]=matches;
   assert(Math.abs(row.influences.reduce((n,item)=>n+item.weight,0)-1)<1e-6);
-  unrelated.skinIndex.splice(row.index*4,4,...row.influences.map(item=>asset.bones.findIndex(bone=>bone.name===item.bone)));
-  unrelated.skinWeight.splice(row.index*4,4,...row.influences.map(item=>item.weight));
+  unrelated.skinIndex.splice(index*4,4,...row.influences.map(item=>asset.bones.findIndex(bone=>bone.name===item.bone)));
+  unrelated.skinWeight.splice(index*4,4,...row.influences.map(item=>item.weight));
 }
 assert.throws(()=>topologyAndWeights(unrelated),/trouser vertex .* unrelated upper-body bone/);
 proof.mutations.unrelatedBone='literal rejected garment weights rejected by all trouser/shoe material vertices';

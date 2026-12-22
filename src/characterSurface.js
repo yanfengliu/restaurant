@@ -1,9 +1,6 @@
-import { MathUtils, BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute, BufferGeometry } from 'three';
 import { dressCharacter } from './wardrobe.js';
 import asset from './assets/character.json' with { type: 'json' };
-
-const smooth = MathUtils.smoothstep;
-const names = Object.fromEntries(asset.bones.map((bone, i) => [bone.name, i]));
 
 // Split only material seams; skin positions, topology and weights stay authored.
 // Every actor owns its attributes, skeleton and material, including previews.
@@ -26,31 +23,10 @@ export const template = (() => {
   return { positions, normals, indices, skinIndex, skinWeight, slots, source, shoes };
 })();
 
-// A power grip for each hand, independent of the eyes and mouth. Bend a
-// finger along an arc of about 27 mm radius, carrying the thickness around
-// the knuckle rather than just shortening its end. The thumb opposes it.
-function grasp(outfit, side) {
+function grasp(outfit, joint) {
+  const { first, offsets } = outfit[joint];
   const delta = new Float32Array(outfit.positions.length);
-  const bone = names['hand' + side];
-  for (let i = 0; i < outfit.skinIndex.length; i += 4) {
-    if (outfit.skinIndex[i] !== bone) continue;
-    const j = i * 0.75;
-    const x = Math.abs(outfit.positions[j]), y = outfit.positions[j + 1], z = outfit.positions[j + 2];
-    if (y > 0.78) continue;
-    if (x > 0.393) {
-      const t = smooth(0.78 - y, 0, 0.061);
-      delta[j] = (side === 'R' ? -1 : 1) * t * 0.031;
-      delta[j + 1] = t * 0.025;
-      delta[j + 2] = t * 0.035;
-    } else if (y < 0.739) {
-      const arc = 0.739 - y, r = 0.0275;
-      const thickness = z - 0.036;
-      const angle = arc / r;
-      delta[j] = (0.35 - x) * 0.204 * (side === 'R' ? 1 : -1) * smooth(arc, 0, 0.08);
-      delta[j + 1] = arc + Math.sin(angle) * (thickness - r);
-      delta[j + 2] = (r - thickness) * (1 - Math.cos(angle));
-    }
-  }
+  delta.set(offsets, first);
   return delta;
 }
 
@@ -69,8 +45,8 @@ export function surfaceData(data, staff, detail) {
     index: new Index(outfit.indices),
     blink: new Float32Array(outfit.blink),
     jaw: outfit.jaw,
-    left: grasp(outfit, 'L'),
-    right: grasp(outfit, 'R'),
+    left: grasp(outfit, 'handL'),
+    right: grasp(outfit, 'handR'),
   };
 }
 
