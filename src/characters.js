@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { dressCharacter } from './wardrobe.js';
 import asset from './assets/character.json' with { type: 'json' };
 
 const clamp = THREE.MathUtils.clamp;
@@ -33,32 +34,24 @@ const template = (() => {
   return { positions, normals, indices, skinIndex, skinWeight, slots, source, shoes };
 })();
 
-function colors(seed, staff) {
-  const light = staff && seed % 3 === 0;
-  const palette = {
-    shirt: staff ? (light ? '#e5ded8' : '#3d3b4b') : ['#bb7772', '#8b9676', '#8e7891', '#b1a181', '#819b9b', '#bf925f'][seed % 6],
-    trousers: staff ? (light ? '#e3dcd5' : '#393b4b') : ['#565863', '#817063', '#687978'][seed % 3],
-    skin: ['#e3b696', '#c69478', '#9f7157', '#edd0b0'][seed % 4],
-    hair: ['#514039', '#a17a51', '#36353a', '#82766c'][seed % 4],
-    shoe: staff ? '#302d39' : '#494047', eye: '#303534', collar: '#eee7dc',
-  };
-  return template.slots.flatMap((slot, i) => {
-    const name = asset.materials[slot].name;
-    const sleeve = staff && name === 'shirt' && Math.abs(template.positions[i * 3]) > 0.18 && template.positions[i * 3 + 1] > 1.13;
-    return new THREE.Color(sleeve ? '#e5ded8' : palette[name]).toArray();
-  });
+export function appearanceKey(data, isStaff) {
+  const skills = data.skills;
+  return JSON.stringify([isStaff, isStaff ? null : data.id, data.name, skills?.cooking, skills?.speed, skills?.clumsiness]);
 }
 
 export function createCharacter(data, isStaff = true) {
   const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
   const seed = [...String(data.name || data.id || 'Guest')].reduce((sum, c) => sum + c.charCodeAt(0), 0);
+  const outfit = dressCharacter(template, data, isStaff);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(template.positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(template.normals, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors(seed, isStaff), 3));
-  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(template.skinIndex, 4));
-  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(template.skinWeight, 4));
-  geometry.setIndex(template.indices);
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(outfit.positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(outfit.normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(outfit.colors, 3));
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(outfit.skinIndex, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(outfit.skinWeight, 4));
+  geometry.setIndex(outfit.indices);
+  geometry.morphTargetsRelative = true;
+  geometry.morphAttributes.position = [new THREE.Float32BufferAttribute(outfit.blink, 3)];
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   const mesh = new THREE.SkinnedMesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; body.add(mesh);
   const bones = asset.bones.map((bone, i) => {
@@ -89,7 +82,7 @@ export function createCharacter(data, isStaff = true) {
     head: byName.head, leftLeg: byName.thighL, rightLeg: byName.thighR,
     leftArm: byName.upperArmL, rightArm: byName.upperArmR,
     lowerLegs: [byName.shinL, byName.shinR], feet: [byName.footL, byName.footR], forearms: [byName.forearmL, byName.forearmR],
-    appearance: `${data.name}:${isStaff}`, palms, motion: { initialized: false, cycle: 0.25, walk: 0, seated: 0, carry: 0, feet: {} },
+    appearance: appearanceKey(data, isStaff), palms, motion: { initialized: false, cycle: 0.25, walk: 0, seated: 0, carry: 0, feet: {} },
     disposeCharacter() {
       if (disposed) return; disposed = true;
       skeleton.dispose(); geometry.dispose(); material.dispose(); token.geometry.dispose(); token.material.dispose();
@@ -288,4 +281,8 @@ export function characterSourceVertex(group, index) {
   return mesh.applyBoneTransform(compiled, new THREE.Vector3().fromBufferAttribute(mesh.geometry.attributes.position, compiled));
 }
 
-export const characterMetrics = Object.freeze({ bodyVertices: asset.positions.length / 3, compiledVertices: template.positions.length / 3, triangles: template.indices.length / 3, bones: asset.bones.length, bodyDrawCalls: 1, indicatorDrawCalls: 1 });
+// Clothing and hair vary by person. The shared Blender core stays fixed.
+export const characterMetrics = Object.freeze({
+  bodyVertices: asset.positions.length / 3, baseCompiledVertices: template.positions.length / 3,
+  baseTriangles: template.indices.length / 3, bones: asset.bones.length, bodyDrawCalls: 1, indicatorDrawCalls: 1,
+});

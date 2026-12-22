@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
-import { createCharacter, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
+import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -547,7 +547,7 @@ export function createScene(container, callbacks = {}) {
     const ids=new Set();
     for(const data of [...(game?.staff || []),...(game?.guests || [])]) {
       ids.add(data.id); let group=people.get(data.id);
-      if(group&&group.userData.appearance!==`${data.name}:${Boolean(data.role)}`){clearChildren(group);peopleLayer.remove(group);people.delete(data.id);group=null;}
+      if(group&&group.userData.appearance !== appearanceKey(data, Boolean(data.role))){clearChildren(group);peopleLayer.remove(group);people.delete(data.id);group=null;}
       if(!group) { group=makePerson(data,Boolean(data.role)); people.set(data.id,group); }
       group.userData.data=data;
     }
@@ -918,7 +918,9 @@ export function createScene(container, callbacks = {}) {
     return createAsset?renderThumbnail(JSON.stringify([type,color||null,type==='floor'?style:null]),createAsset):null;
   }
   function personThumbnail(candidate){
-    return candidate&&typeof candidate.name==='string'?renderThumbnail(JSON.stringify(['person',candidate.id,candidate.name]),()=>personModel(candidate,true),true):null;
+    if (!candidate || typeof candidate.name !== 'string') return null;
+    const staff = Boolean(candidate.skills || candidate.role);
+    return renderThumbnail('portrait:' + appearanceKey(candidate, staff), () => personModel(candidate, staff), true);
   }
   function renderThumbnail(key,createAsset,portrait=false){
     if(disposed)return null;if(thumbnailCache.has(key))return thumbnailCache.get(key);
@@ -929,7 +931,7 @@ export function createScene(container, callbacks = {}) {
       thumbnailScene.add(asset);asset.updateMatrixWorld(true);
       const framedAsset=portrait?asset.children[0].userData.body:asset;
       let bounds=portrait?characterBounds(asset.children[0]):new THREE.Box3().setFromObject(framedAsset);asset.position.y-=bounds.min.y;asset.updateMatrixWorld(true);bounds=portrait?characterBounds(asset.children[0]):new THREE.Box3().setFromObject(framedAsset);
-      if(portrait)bounds.min.y=Math.max(bounds.min.y,bounds.max.y-0.8);
+      if(portrait)bounds.min.y=Math.max(bounds.min.y,bounds.max.y-0.60);
       const center=bounds.getCenter(new THREE.Vector3()),extent=bounds.getSize(new THREE.Vector3()),span=Math.max(extent.x,extent.y,extent.z,0.5);
       if(!portrait){shadowMaterial=new THREE.MeshBasicMaterial({color:'#6f746c',transparent:true,opacity:0.13,depthWrite:false});const shadow=addMesh(asset,new THREE.CircleGeometry(Math.max(extent.x,extent.z)*0.42,24),shadowMaterial,center.x,-asset.position.y-0.012,center.z);shadow.rotation.x=-Math.PI/2;}
       const iconCamera=new THREE.OrthographicCamera(-2,2,2,-2,0.1,100);iconCamera.position.copy(center).add((portrait?new THREE.Vector3(0.5,0.25,4.5):new THREE.Vector3(3.6,2.8,4.5)).multiplyScalar(span));iconCamera.lookAt(center);iconCamera.updateMatrixWorld(true);
