@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector3 } from 'three';
+import { Group, Vector3 } from 'three';
+import asset from '../src/assets/character.json' with { type: 'json' };
 import { appearanceKey, characterBounds, characterMetrics, createCharacter, updateCharacter } from '../src/characters.js';
 import { createGame, deserialize, dispatch, serialize } from '../src/engine.js';
 
@@ -61,8 +62,10 @@ test('consecutive diners with repeated names still have distinct faces, silhouet
 test('apparel and facial features share one bounded skinned mesh with valid triangles and eye-only blinks', () => {
   const game = createGame();
   const guests = Array.from({ length: 16 }, (_, i) => ({ id: `guest-${i}`, name: 'Riley' }));
-  const a = new Vector3(), b = new Vector3(), c = new Vector3();
-  for (const data of [...game.staff, ...game.candidates, ...guests]) inspect(data, Boolean(data.skills), (geometry, actor) => {
+  // Includes the bun, glasses, freckles and age details in one uniform.
+  const detailed = { name: 'Applicant 1230', skills: { cooking: 0.2, speed: 0.4, clumsiness: 0.2 } };
+  const a = new Vector3(), b = new Vector3(), c = new Vector3(), offset = new Vector3();
+  for (const data of [...game.staff, ...game.candidates, detailed, ...guests]) inspect(data, Boolean(data.skills), (geometry, actor) => {
     const { position, normal, color, skinIndex, skinWeight } = geometry.attributes;
     const [blink] = geometry.morphAttributes.position;
     const { baseCompiledVertices, baseTriangles, bones } = characterMetrics;
@@ -70,7 +73,7 @@ test('apparel and facial features share one bounded skinned mesh with valid tria
     assert.equal(Array.isArray(actor.userData.mesh.material), false);
     assert.equal(geometry.groups.length, 0);
     assert.ok(position.count > baseCompiledVertices);
-    assert.ok(geometry.index.count / 3 > baseTriangles && geometry.index.count / 3 <= 7000);
+    assert.ok(geometry.index.count / 3 > baseTriangles && geometry.index.count / 3 <= 10000);
     assert.equal(geometry.morphTargetsRelative, true);
     for (const attribute of [normal, color, skinIndex, skinWeight, blink]) assert.equal(attribute.count, position.count);
     const lids = new Set();
@@ -93,13 +96,80 @@ test('apparel and facial features share one bounded skinned mesh with valid tria
     }
     assert.deepEqual(lids, new Set([-1, 1]));
     assert.ok(blink.array.subarray(0, baseCompiledVertices * 3).every(n => n === 0));
+    const posedVertex = (v, i, amount) => v.fromBufferAttribute(position, i)
+      .addScaledVector(offset.fromBufferAttribute(blink, i), amount);
     for (let i = 3 * baseTriangles; i < geometry.index.count; i += 3) {
-      a.fromBufferAttribute(position, geometry.index.getX(i));
-      b.fromBufferAttribute(position, geometry.index.getX(i + 1)).sub(a);
-      c.fromBufferAttribute(position, geometry.index.getX(i + 2)).sub(a);
-      assert.ok(b.cross(c).lengthSq() > 1e-18, 'finite nondegenerate detail after Float32 conversion');
+      const ia = geometry.index.getX(i), ib = geometry.index.getX(i + 1), ic = geometry.index.getX(i + 2);
+      for (let amount = 0; amount <= 1; amount += 0.5) {
+        posedVertex(a, ia, amount);
+        posedVertex(b, ib, amount).sub(a);
+        posedVertex(c, ic, amount).sub(a);
+        assert.ok(b.cross(c).lengthSq() > 1e-18, 'finite nondegenerate detail through the blink');
+      }
     }
     updateCharacter(actor, { snap: true, seated: !data.skills, support: () => 0.1 });
     assert.ok(Math.abs(characterBounds(actor).min.y - 0.1) < 1e-4, 'added footwear preserves sole contact');
+  });
+});
+
+test('tailoring retains the Blender surface, landmark order and weights across material seams', () => {
+  inspect(createGame().staff[1], true, geometry => {
+    const { position, normal, skinIndex, skinWeight } = geometry.attributes;
+    for (let i = 0; i < asset.indices.length; i++) {
+      const source = asset.indices[i], rendered = geometry.index.getX(i);
+      assert.ok(rendered < characterMetrics.baseCompiledVertices);
+      for (const [attribute, values] of [[position, asset.positions], [normal, asset.normals],
+        [skinIndex, asset.skinIndex], [skinWeight, asset.skinWeight]]) {
+        for (let j = 0; j < attribute.itemSize; j++) {
+          assert.equal(attribute.getComponent(rendered, j), Math.fround(values[source * attribute.itemSize + j]));
+        }
+      }
+    }
+  });
+});
+
+test('separate fingertips follow both hands and stay below the serving surface of the plate', () => {
+  inspect(createGame().staff[1], true, (geometry, actor) => {
+    const { carried, mesh, bones, skeleton } = actor.userData;
+    const { position, skinIndex, skinWeight } = geometry.attributes;
+    carried.add(new Group());
+    updateCharacter(actor, { snap: true, service: { action: 'serving', progress: 0, clock: 4.87 } });
+    actor.updateMatrixWorld(true);
+    const local = new Vector3();
+    for (const sign of [-1, 1]) {
+      const index = skeleton.bones.indexOf(sign < 0 ? bones.handL : bones.handR);
+      const tips = new Map();
+      for (let i = characterMetrics.baseCompiledVertices; i < position.count; i++) {
+        if (sign * position.getX(i) <= 0.27 || position.getY(i) >= 0.695) continue;
+        tips.set(i, new Set());
+        assert.equal(skinIndex.getX(i), index);
+        assert.equal(skinWeight.getX(i), 1);
+        if (sign > 0) {
+          mesh.getVertexPosition(i, local).applyMatrix4(mesh.matrixWorld);
+          carried.worldToLocal(local);
+          assert.ok(local.y < 0.012, 'fingers under the 12 mm ceramic floor');
+        }
+      }
+      // Count connected components beyond the knuckles, independent of
+      // tessellation and of the order in which the fingers were built.
+      for (let i = 3 * characterMetrics.baseTriangles; i < geometry.index.count; i += 3) {
+        for (let j = 0; j < 3; j++) {
+          const a = geometry.index.getX(i + j), b = geometry.index.getX(i + (j + 1) % 3);
+          if (tips.has(a) && tips.has(b)) { tips.get(a).add(b); tips.get(b).add(a); }
+        }
+      }
+      let count = 0;
+      while (tips.size) {
+        const stack = [tips.keys().next().value];
+        while (stack.length) {
+          const vertex = stack.pop();
+          if (!tips.has(vertex)) continue;
+          stack.push(...tips.get(vertex));
+          tips.delete(vertex);
+        }
+        count++;
+      }
+      assert.equal(count, 4);
+    }
   });
 });
