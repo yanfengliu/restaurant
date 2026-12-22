@@ -15,6 +15,7 @@ import { architecture, cutWall, elevations, fixtures, sunlightShell } from './ar
 import { daylight } from './daylight.js';
 import { roomLight } from './roomLight.js';
 import { workshop } from './workshop.js';
+import { moveMenu } from './menu.js';
 import { forkName, moveFork } from './cutlery.js';
 import { diningRoom } from './dining.js';
 import { fixtures as createFittings } from './fixtures.js';
@@ -24,7 +25,7 @@ import { createCuisine, warmPatty, warmBurger } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry, solidProp } from './staticGeometry.js';
-import { WASH_SECONDS, serviceFront } from './engine.js';
+import { WASH_SECONDS, availableMenu, serviceFront } from './engine.js';
 import { createFryer, FRYER } from './fryer.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
@@ -534,9 +535,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       stow.set(actor.id, { location, rack });
     }
   }
-  const chairs = [], forks = [];
+  const chairs = [], forks = [], cards = [];
   const settingsInUse = new Map();
-  let syncChairs, syncForks, syncBaskets;
+  let syncChairs, syncForks, syncBaskets, syncCards;
   function syncService(reset, layoutChanged) {
     resetPorter ||= reset;
     street.sync(game, reset, layoutChanged);
@@ -545,6 +546,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     stageReturns();
     const occupied = new Map();
     settingsInUse.clear();
+    dining.menus.update(availableMenu(game));
     for (const group of actors) {
       const u = group.userData;
       u.plan = servicePlan(game, u.data, findObject, findWare);
@@ -555,14 +557,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         geometries.delete(u.morsel.geometry);
         u.morsel = null;
       }
-      if (recipe && u.plan.seat) {
+      if (u.plan.seat && u.plan.seated) {
         const table = objects.get(u.data.tableId);
         const { fx, fz } = u.plan.seat;
         const fork = table?.getObjectByName(forkName(Math.atan2(-fx, -fz) - table.rotation.y));
         if (fork) {
-          u.plan.meal.compact = fork.userData.compact;
           settingsInUse.set(fork, group);
-          u.morsel ??= morsel(group, recipe);
+          if (recipe) {
+            u.plan.meal.compact = fork.userData.compact;
+            u.morsel ??= morsel(group, recipe);
+          }
         }
       }
       const target = stow.get(u.data.id);
@@ -634,10 +638,12 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
     }
     if (moved) syncChairs();
-    let forkMoved = false;
-    for (const fork of forks) {
+    let forkMoved = false, cardMoved = false;
+    for (let i = 0; i < forks.length; i++) {
+      const fork = forks[i];
       const owner = settingsInUse.get(fork);
       if (moveFork(fork, owner)) forkMoved = true;
+      if (moveMenu(cards[i], owner)) cardMoved = true;
       const u = owner?.userData;
       if (!u?.morsel) continue;
       const pose = u.motion.fork;
@@ -649,6 +655,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
     }
     if (forkMoved) syncForks();
+    if (cardMoved) syncCards();
     openings.draw(pedestrians, time);
   }
   function syncTableProps() {
@@ -813,17 +820,21 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         lights.bake(objects.values());
         contactField(occlusion.image, game.objects, objects);
         occlusion.needsUpdate = true;
-        forks.length = 0;
+        forks.length = cards.length = 0;
         for (const table of furnishings) {
           if (table.userData.data.type !== 'table') continue;
           for (const place of table.children) for (const part of place.children) {
-            if (part.name.startsWith('fork-')) forks.push(part);
+            if (part.name.startsWith('fork-')) {
+              forks.push(part);
+              cards.push(place.getObjectByName('menu-card'));
+            }
           }
         }
         syncForks = batches.repeat('cutlery', [forks]);
+        syncCards = batches.repeat('menus', [0, 1].map(side => cards.map(card => card.children[side])));
         const baskets = furnishings.filter(item => item.userData.data.type === 'fryer').map(item => item.getObjectByName('fry-basket'));
         syncBaskets = batches.repeat('fry-baskets', [baskets]);
-        batches.replace('furnishings', furnishings, node => skipContents(node) || node.name.startsWith('fork-') || node.name === 'fry-basket');
+        batches.replace('furnishings', furnishings, node => skipContents(node) || node.name.startsWith('fork-') || node.name === 'menu-card' || node.name === 'fry-basket');
       }
       if (appliancesDirty) {
         machines.length = 0;
@@ -886,6 +897,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);group.visible=true;
     group.traverse(node => {
       if (node.name.startsWith('fork-')) moveFork(node);
+      if (node.name === 'menu-card') moveMenu(node);
       if (node.geometry) { node.geometry = node.geometry.clone(); geometries.add(node.geometry); }
     });
     return group;

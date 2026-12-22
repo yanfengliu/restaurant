@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { configureCharacterMaterial } from './wardrobe.js';
 import { template, surfaceData, surfaceGeometry, gripArc } from './characterSurface.js';
 import { graspHandle } from './turner.js';
+import { holdMenu } from './menu.js';
 import { holdSandwich } from './sandwich.js';
 import { bitePose } from './cutlery.js';
 import { placeFoot } from './footwork.js';
@@ -368,14 +369,14 @@ function serviceArms(group, heading, forward, distance, service) {
     const edge = Math.max(0.35, distance - 0.43);
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
     const palmRight = new THREE.Vector3(0.25, 0.868, edge);
-    let angle = 0, recover = 0;
+    let recover = 0;
     if (service) {
       // Keep the working hand between the card and the fork. Shift the
       // fingertips occasionally, lifting them over the folded linen.
       const beat = clock * 0.94 + u.seed;
       const shift = smooth(Math.cos(beat), 0.14, 0.97);
       const restTime = Math.sin(2.3 * clock + u.seed);
-      palmLeft.set(-0.19 - 0.007 * restTime, 0.896, edge + 0.018);
+      palmLeft.set(-0.19 - 0.007 * restTime, 0.899, edge + 0.018);
       palmRight.set(0.19, 0.8955 + 0.007 * shift, edge + 0.013 * Math.sin(beat) * shift);
       if (action === 'sandwich' && service.meal) {
         // Widen the resting hands during the approach, before the first
@@ -418,17 +419,16 @@ function serviceArms(group, heading, forward, distance, service) {
           hand.y = THREE.MathUtils.lerp(hand.y, 0.712, lower) + 0.037 * Math.sin(Math.PI * withdraw);
         }
       }
-      if (active === 'menu') {
-        palmLeft.lerp(new THREE.Vector3(-0.135, 1.015, 0.437), weight);
-        palmRight.lerp(new THREE.Vector3(0.135, 1.015, 0.437), weight);
-        angle = weight;
-      }
     }
-    const tuck = Math.max(smooth(service?.chairSlide || 0, 0, 0.116), 1 - smooth(m.seated, 0.82, 0.998));
+    const slide = smooth(service?.chairSlide || 0, 0, 0.116);
+    const tuck = Math.max(active === 'menu' ? slide ** 0.375 : slide, 1 - smooth(m.seated, 0.82, 0.998));
     palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
     palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
-    const supporting = down.clone().lerp(right, angle).normalize();
-    const normal = down.clone().lerp(left, angle).normalize();
+    if (active === 'menu') {
+      m.hold = holdMenu(weight, distance, clock, palmLeft, palmRight);
+      recover = m.hold.recover;
+    }
+    const supporting = down.clone(), normal = down.clone();
     const dir = forward.clone(), offHand = forward.clone();
     const grip = m.hold;
     // Clear the oak with the full sleeve before the hands close. Relax
@@ -743,7 +743,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (action === 'cook') motion.flip = service.flip;
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
-  if (motion.gesture === 'fry' || motion.gesture === 'cook') {
+  if (motion.gesture === 'menu') {
+    motion.actionWeight = initial ? Number(Boolean(active))
+      : clamp((motion.actionWeight || 0) + (active ? 1.92 : -2.18) * dt, 0, 1);
+  } else if (motion.gesture === 'fry' || motion.gesture === 'cook') {
     // Finish a large pivot before reaching for a hot handle. Solving for a
     // target behind the shoulder can flip the arm partway through the blend.
     const facing = service?.plating?.yaw;
@@ -916,11 +919,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   }
   if (hold === 'fry') gripR = 0.92 * w * (service?.plating?.hold || 0);
   if (motion.hold) {
-    gripL = motion.hold.grip * motion.hold.left.curl;
-    gripR = motion.hold.grip * motion.hold.right.curl;
+    const open = hold === 'menu' ? relaxed * (1 - smooth(w, 0, 0.118)) : 0;
+    gripL = open + motion.hold.grip * motion.hold.left.curl;
+    gripR = open + motion.hold.grip * motion.hold.right.curl;
   }
   if (parcel?.hold) gripL = gripR = 0.64 * parcel.hold;
-  if (hold === 'menu') gripL = gripR = 0.35 * w;
   if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
   if (service?.chairGrip) {
     if (service.chairGrip.side === 'L') gripL = 0.47 * service.chairGrip.weight;

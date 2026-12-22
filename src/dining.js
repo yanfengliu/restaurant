@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { linen, setFork } from './cutlery.js';
+import { setMenu } from './menu.js';
+import { menuStock } from './menuPrint.js';
 import { brush } from './finishes.js';
 
 const TAU = 2 * Math.PI;
@@ -13,6 +15,7 @@ export function diningRoom({ material, painted, palette: p, box, softBox, cyl, a
   const cast = material('#354742', { roughness: 0.39, metalness: 0.25 });
   const ivory = material('#fff6d9');
   const ceramic = material('#258576', { roughness: 0.29 });
+  const menus = menuStock(painted);
   const cloth = new Map();
   function checks(color) {
     if (cloth.has(color)) return cloth.get(color);
@@ -140,6 +143,7 @@ export function diningRoom({ material, painted, palette: p, box, softBox, cyl, a
     slab(napkin, 0.097, 0.009, 0.228, 0.007, 0.003, weave, 0, 0.005, 0, 2);
     for (const dx of [-0.031, 0.031]) box(napkin, 0.004, 0.0017, 0.226, p.sage, dx, 0.01, 0);
     setFork(mat, simple, { softBox, box, palette: p });
+    setMenu(mat, menus.material, addMesh);
     if (simple) return;
     softBox(mat, 0.018, 0.012, 0.094, 0.006, walnut, 0.251, 0.007, 0.333);
     box(mat, 0.013, 0.004, 0.105, p.steel, 0.25, 0.004, 0.237);
@@ -180,5 +184,5 @@ export function diningRoom({ material, painted, palette: p, box, softBox, cyl, a
     flowerSpray(center, random, color);
     for (const yaw of seats) place(g, yaw, seats.length >= 3);
   }
-  return { chair, table, flowerSpray };
+  return { chair, table, flowerSpray, menus };
 }

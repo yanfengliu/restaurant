@@ -401,6 +401,13 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const progress = data.timer + fraction;
   // A server can raise the pad during the final step toward the table.
   let action = resting || plan.action === 'write' ? plan.action : '';
+  // A long wait or a rejected order can lead straight into a stand.
+  // Leave time to put the card down, or skip pickup on a short visit.
+  if (action === 'menu') {
+    const order = plan.exchange ? 1.5 - plan.exchange.timer : Infinity;
+    const remaining = Math.min(data.patience ?? Infinity, order) - fraction;
+    if (remaining < (u.motion?.gesture === 'menu' ? 0.49 : 0.95)) action = '';
+  }
   const conversation = plan.exchange && exchange(plan.exchange.timer + fraction, Boolean(data.role));
   const sink = plan.look?.type === 'sink' && Boolean(plan.dish);
   const washing = action === 'wash' && plan.dish;

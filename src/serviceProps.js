@@ -14,8 +14,8 @@ export { padAngle, pencilAngle, paperHeight } from './orderPad.js';
 
 // All offsets are metres from the palm. Local +Z points away from the actor.
 export function createUtensils(kit) {
-  const { box, cyl, softBox, material, palette } = kit;
-  const { steel, darkwood, enamel, cream } = palette;
+  const { box, softBox, material, palette } = kit;
+  const { steel, darkwood } = palette;
   return function utensils(group, staff) {
     const tools = [];
     function hand(action, side = 'R') {
@@ -39,20 +39,6 @@ export function createUtensils(kit) {
           softBox(rag, 0.118, 0.036, 0.086, 0.013, material('#edb94c'), 0, -0.04, 0.03);
           softBox(rag, 0.117, 0.01, 0.085, 0.005, material('#14775c'), 0, -0.062, 0.03);
         } else softBox(rag, 0.16, 0.046, 0.13, 0.021, palette.sage, 0, -0.043, 0.031);
-      }
-    } else {
-      const menu = hand('menu', 'L');
-      menu.rotation.x = -0.96;
-      for (const direction of [-1, 1]) {
-        const page = new THREE.Group();
-        page.position.x = 0.135;
-        menu.add(page);
-        page.rotation.y = direction * 0.32;
-        const x = direction * 0.073;
-        softBox(page, 0.146, 0.014, 0.214, 0.005, enamel, x, 0, 0);
-        box(page, 0.131, 0.005, 0.20, cream, x, 0.009, 0);
-        box(page, 0.068, 0.002, 0.012, palette.red, x, 0.013, 0.065);
-        for (let i = 0; i < 4; i++) box(page, i % 2 ? 0.083 : 0.102, 0.002, 0.004, palette.wood, x, 0.013, 0.03 - 0.023 * i);
       }
     }
     group.userData.tools = tools;

@@ -855,7 +855,7 @@ function seats(game) {
   });
 }
 
-function availableMenu(game) {
+export function availableMenu(game) {
   return game.menu.filter((entry) => {
     const recipe = recipeById(entry.recipeId);
     return entry.enabled && recipe.unlock <= game.stats.served && hasEquipment(game, recipe);
