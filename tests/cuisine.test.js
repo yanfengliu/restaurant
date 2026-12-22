@@ -116,8 +116,9 @@ test('a server can lift just the sandwich while its dish, including any crumbs, 
     burger.updateMatrix();
     assert.deepEqual(burger.matrix.elements, new THREE.Matrix4().elements);
     const bounds = new THREE.Box3().setFromObject(burger);
-    assert.ok(bounds.min.y > 0.01 && bounds.min.y < 0.015 && bounds.max.y > 0.15);
-    assert.ok(bounds.max.z <= (remaining === 1 ? 0.12 : remaining === 0.5 ? 0.06 : 0.01));
+    const servedHeight = (bounds.max.y - bounds.min.y) * 0.9;
+    assert.ok(Math.abs(bounds.min.y - 0.012) < 1e-6 && servedHeight > 0.078 && servedHeight < 0.086);
+    assert.ok(bounds.max.z <= (remaining === 1 ? 0.085 : remaining === 0.5 ? 0.041 : -0.02));
     if (remaining < 1) {
       const { index, attributes: { position } } = burger.geometry;
       const a = new THREE.Vector3(), b = new THREE.Vector3();
@@ -167,7 +168,7 @@ test('the same sandwich rests on its plate during withdrawal, grip and release',
     const progress = beat / 60;
     updateCharacter(diner, { dt: 1 / 60, seated: true, tableDistance: 0.872, snap: beat === -30,
       service: { clock: 23 + progress, progress, action: beat < 0 ? 'accept' : 'sandwich',
-        meal: beat >= 0 ? { interval: 3.9, portion: 3 } : null } });
+        meal: beat >= 0 ? { interval: 3.9, portion: 3, bites: 0, totalBites: 5 } : null } });
     if (beat < 0) continue;
     placeSandwich(sandwich, dish, diner);
     sandwich.localToWorld(position.copy(centre));

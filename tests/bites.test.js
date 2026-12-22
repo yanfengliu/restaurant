@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { Box3, Group, Ray, Raycaster, Vector3 } from 'three';
 import { burgerPose, createCuisine, warmBurger } from '../src/cuisine.js';
 import { workbench } from './fixtures/bench.js';
-import { placeSandwich } from '../src/serviceMotion.js';
+import { createGame, deserialize, serialize, tick } from '../src/engine.js';
+import { holdSandwich } from '../src/sandwich.js';
+import { mealCycle, placeSandwich } from '../src/serviceMotion.js';
 
 const point = p => new Vector3(p.x, p.y, p.z);
 const down = new Vector3(0, -1, 0);
@@ -198,4 +200,48 @@ test('cached shapes keep independent geometry and intact kitchen surfaces', t =>
   assert.notEqual(second.attributes.position.getX(0), 1);
   assert.deepEqual(make(2).attributes.position.array, second.attributes.position.array);
   assert.ok(Object.isFrozen(burgerPose(2, 6).mouth));
+});
+
+test('the visible cut changes once at each jaw close and survives a mid-bite save', () => {
+  const game = createGame();
+  tick(game, 23);
+  const guest = game.guests[0], plate = guest.wareId;
+  const meal = mealCycle(guest);
+  assert.equal(meal.totalBites, 5);
+  const stamps = [0];
+  while (guest.state === 'eating') {
+    const now = mealCycle(guest);
+    assert.equal(guest.wareId, plate);
+    if (now.bites !== stamps.at(-1)) {
+      const phase = guest.timer / meal.interval - stamps.at(-1);
+      assert.ok(phase >= 0.46 && phase < 0.56);
+      const loaded = deserialize(serialize(game)).guests.find(g => g.id === guest.id);
+      assert.deepEqual(mealCycle(loaded), now);
+      stamps.push(now.bites);
+    }
+    tick(game, 0.25);
+  }
+  assert.deepEqual(stamps, [0, 1, 2, 3, 4, 5]);
+  assert.equal(game.supplies.ware.find(item => item.id === plate).state, 'dirty');
+});
+
+test('one lift keeps the same hand and food anchors across the jaw closing tick', () => {
+  const mouth = new Vector3(0, 1.22, 0.26);
+  for (let t = 13; t <= 24; t += 0.125) {
+    const record = timer => mealCycle({ timer, mealTime: t, mealRecipeId: 'burger' });
+    const { interval, totalBites } = record(0);
+    for (let n = 0; n < totalBites; n++) {
+      const time = Math.ceil(4 * interval * (n + 0.46)) * 0.25;
+      const a = record(time - 0.25), b = record(time);
+      assert.equal(a.bites, n);
+      assert.equal(b.bites, n + 1);
+      const first = holdSandwich(a, time, 0.872, mouth, 1), next = holdSandwich(b, time, 0.872, mouth, 1);
+      assert.equal(first.grip, 1);
+      assert.equal(first.lift, 1);
+      assert.equal(first.left, next.left);
+      assert.equal(first.right, next.right);
+      assert.ok(first.anchor.distanceTo(next.anchor) < 1e-7);
+      assert.equal(next.grip, first.grip);
+    }
+  }
 });

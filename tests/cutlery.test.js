@@ -74,7 +74,7 @@ test('the second guest takes the table fork, twirls pasta, eats four bites and s
   const pinch = gripFingers(u.mesh.geometry, 'R');
   const left = u.skeleton.bones.indexOf(u.bones.handL);
   const right = u.skeleton.bones.indexOf(u.bones.handR);
-  const arms = new Set([left, right, ...['forearmL', 'forearmR'].map(name => u.skeleton.bones.indexOf(u.bones[name]))]);
+  const arms = new Set([left, right, ...['forearmL', 'forearmR', 'thumbL', 'thumbR'].map(name => u.skeleton.bones.indexOf(u.bones[name]))]);
   const indices = [];
   for (let j = 0; j < position.count; j++) if (arms.has(skinIndex.getX(j))) indices.push(j);
   const head = u.skeleton.bones.indexOf(u.bones.head);

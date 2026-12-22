@@ -69,7 +69,9 @@ test('apparel and facial features share one bounded skinned mesh with valid tria
   for (const data of [...game.staff, ...game.candidates, detailed, ...guests]) inspect(data, Boolean(data.skills), (geometry, actor) => {
     const { position, normal, color, skinIndex, skinWeight } = geometry.attributes;
     const [blink] = geometry.morphAttributes.position;
-    const { baseCompiledVertices, baseTriangles, bones } = characterMetrics;
+    const { baseCompiledVertices, baseTriangles } = characterMetrics;
+    const bones = actor.userData.skeleton.bones.length;
+    assert.equal(bones, actor.userData.isStaff ? characterMetrics.bones : characterMetrics.guestBones);
     assert.ok(actor.userData.mesh.isSkinnedMesh);
     assert.equal(Array.isArray(actor.userData.mesh.material), false);
     assert.equal(geometry.groups.length, 0);

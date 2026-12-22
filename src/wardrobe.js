@@ -2,8 +2,10 @@ import { Color, Euler, Vector3 } from 'three';
 import asset from './assets/character.json' with { type: 'json' };
 
 // All tailoring happens once in the Blender bind pose. Dimensions below are
-// millimetres. The additional surfaces use the existing 20 bones and material.
+// millimetres. Two optional thumb joints extend the guest rig at runtime.
 const bones = Object.fromEntries(asset.bones.map(({ name }, index) => [name, index]));
+bones.thumbL = asset.bones.length;
+bones.thumbR = asset.bones.length + 1;
 const { sin, cos, PI, abs } = Math;
 const tau = 2 * PI;
 const sides = [-1, 1];
@@ -304,7 +306,7 @@ function tailor(template, style, detail) {
       jaw[k] = motion[0] / 1000; jaw[k + 1] = motion[1] / 1000; jaw[k + 2] = motion[2] / 1000;
     }
     const arm = joint === 'sleeve' && y < (style.longSleeve ? 850 : 1122);
-    const hand = joint === 'handL' || joint === 'handR';
+    const hand = joint === 'handL' || joint === 'handR' || joint === 'thumbL' || joint === 'thumbR';
     if (c === brass) {
       finishData[k] = 0.27; finishData[k + 1] = 0.79;
     } else {
@@ -405,13 +407,13 @@ function tailor(template, style, detail) {
   // identity. Fingers can overlap in the bind pose near the thumb joint.
   function grip(joint, draw) {
     const first = positions.length, offsets = [], arc = [];
-    draw((open, midway, closed, color) => {
+    draw((open, midway, closed, color, thumb = false) => {
       // Save just the extra bend needed beyond a straight interpolation.
       for (let i = 0; i < 3; i++) {
         offsets.push((closed[i] - open[i]) / 1000);
         arc.push((midway[i] - (open[i] + closed[i]) / 2) / 1000);
       }
-      return [...open, color, joint];
+      return [...open, color, thumb && !style.staff ? 'thumb' + joint.at(-1) : joint];
     });
     mesh[joint] = { first, offsets, arc };
   }
@@ -1570,7 +1572,7 @@ function fingertips({ surface, grip }, { skin }) {
     surface(5, 6, (i, u) => {
       if (i === 4 && u) return null;
       const r = [11, 15, 13, 10, 0][i];
-      return pad(start(i, u, r), mid(i, u, r), end(i, u, r), i === 3 && sin(tau * u) < -0.35 ? nails : warm);
+      return pad(start(i, u, r), mid(i, u, r), end(i, u, r), i === 3 && sin(tau * u) < -0.35 ? nails : warm, true);
     });
   });
 }

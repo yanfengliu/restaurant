@@ -20,7 +20,7 @@ import { diningRoom } from './dining.js';
 import { fixtures as createFittings } from './fixtures.js';
 import { createRinse } from './rinse.js';
 import { basin, cabinetSlots, hoodLift, kitchen, openRange, pass, rackPose, rackSlots } from './kitchen.js';
-import { createCuisine } from './cuisine.js';
+import { createCuisine, warmPatty, warmBurger } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
@@ -696,7 +696,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     rackPlaces = rackSlots(supplies.ware, reset ? undefined : rackPlaces);
     const wareIds=new Set(),locationIndices=new Map();
     for(const unit of supplies.ware||[]){
-      wareIds.add(unit.id);let parent=null,recipeId=null,position=new THREE.Vector3(),scale=1,tilt=0,portion=3;
+      wareIds.add(unit.id);
+      let parent = null, recipeId = null, position = new THREE.Vector3();
+      let scale = 1, tilt = 0, portion = 3, bites, totalBites;
       const underSpray = unit.state === 'rackWashing' && findObject(unit.dishwasherId)?.washProgress < WASH_SECONDS / 2;
       const scrubbing = unit.state === 'washing' &&
         people.get(unit.staffId)?.userData.data.timer < WASH_SECONDS - 1;
@@ -720,7 +722,11 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const seat=objects.get(guest?.seatId)?.userData.data,table=parent?.userData.data,r=angle(table?.rotation);
         if (seat && table) placeSetting(seat, table, position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -r);
         scale = 0.9; recipeId = guest?.mealRecipeId || guest?.recipeId || null;
-        if (guest) portion = mealCycle(guest).portion;
+        if (guest) {
+          const meal = mealCycle(guest);
+          if (recipeId === 'burger') ({ bites, totalBites } = meal);
+          else portion = meal.portion;
+        }
       }else{
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
@@ -745,9 +751,18 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         if (order) scale = 0.9;
       }
       if(!parent){removeProp(wareProps,unit.id);continue;}
-      const signature=JSON.stringify([unit.type,unit.state,dirty,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt,portion]);
-      const previous=wareProps.get(unit.id);if(previous?.userData.signature===signature&&previous.parent===parent)continue;
-      removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId,remaining:portion/3,pattern:parseInt(unit.id.split('-').at(-1),10) || 0});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
+      const signature = JSON.stringify([unit.type, unit.state, dirty, unit.storageId, unit.orderId, unit.staffId,
+        unit.guestId, unit.locationId, unit.sinkId, unit.dishwasherId, recipeId, position.toArray(), scale, tilt, portion, bites, totalBites]);
+      const previous = wareProps.get(unit.id);
+      if (previous?.userData.signature === signature && previous.parent === parent) continue;
+      removeProp(wareProps, unit.id);
+      const group = wareModel(unit.type, {
+        dirty, recipeId, remaining: portion / 3, bites, totalBites,
+        pattern: parseInt(unit.id.split('-').at(-1), 10) || 0,
+      });
+      group.position.copy(position);
+      group.scale.setScalar(scale);
+      group.rotation.z = tilt;
       if (unit.type === 'pan' && unit.state === 'clean') group.rotation.y = -Math.PI / 2;
       for (const part of group.children) lights.bind(part.material);
       if (unit.state === 'guest' && recipeId === 'burger') {
@@ -1239,6 +1254,21 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
   }
 
+  // One short modelling step per playing frame. A save opened in the middle
+  // of a meal can finish its missing stage immediately from the same cache.
+  let crustReady = false, nextCut = 0, mealLength = 4;
+  function prepareKitchen() {
+    if (!crustReady) {
+      crustReady = warmPatty();
+      return;
+    }
+    if (!warmBurger(nextCut, mealLength)) return;
+    if (++nextCut === mealLength) {
+      mealLength++;
+      nextCut = 1; // Every meal shares the same uncut sandwich.
+    }
+  }
+
   let warmed = false;
   function draw(dt) {
     if (disposed || (!needsRender && !game?.speed)) return;
@@ -1271,6 +1301,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     blocks.update(camera);
     renderer.render(scene, camera);
     indirect?.finish();
+    if (game?.speed && mealLength <= 7) prepareKitchen();
   }
 
   return {

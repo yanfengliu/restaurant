@@ -101,15 +101,23 @@ export function placeSetting(seat, table, out = new Vector3()) {
   return out.set(0.27 * (seat.x - table.x), 0.845, 0.27 * (seat.z - table.z));
 }
 
-// Quantise only the visual portions, at plate contact between bites. The
-// actual tableware and the guest's meal timer stay in the engine ledger.
+// The fixed tick that crosses 46% of a sandwich lift takes the next bite.
+// A 13–22 second meal has 4–6 lifts. At a 250 ms tick the change falls
+// inside the 45–56% mouth hold, even when rendering between engine ticks.
 export function mealCycle(guest) {
   const duration = Math.max(1, guest.mealTime || 15);
-  const cycles = Math.max(1, Math.round(duration / 3.65));
+  const burger = guest.mealRecipeId === 'burger';
+  const count = Math.max(1, Math.round(duration / 3.65));
+  const cycles = burger ? clamp(count, 4, 7) : count;
   const interval = duration / cycles;
   const completed = Math.min(cycles, Math.floor(guest.timer / interval));
   const portion = Math.ceil(3 * (cycles - completed) / cycles);
-  return { interval, portion, duration, recipe: guest.mealRecipeId };
+  const meal = { interval, portion, duration, recipe: guest.mealRecipeId };
+  if (burger) {
+    meal.totalBites = cycles;
+    meal.bites = clamp(Math.floor(guest.timer / interval + 0.54), 0, cycles);
+  }
+  return meal;
 }
 
 const facingDiner = new Quaternion(0, 1, 0, 0);
@@ -120,14 +128,16 @@ const centre = new Vector3(), held = new Vector3();
 // hands. Keep the bun centred on its ceramic base until the actual lift.
 export function placeSandwich(meal, plate, diner) {
   const { bite, sandwich } = diner.userData.motion;
-  meal.quaternion.copy(diner.quaternion).multiply(facingDiner);
+  meal.quaternion.copy(diner.quaternion);
+  if (diner.userData.motion.hold) meal.quaternion.multiply(diner.userData.motion.hold.tilt);
+  meal.quaternion.multiply(facingDiner);
   const scale = meal.scale.x;
   const middle = meal.geometry.boundingBox.getCenter(centre);
   plate.getWorldPosition(meal.position);
   meal.position.y += middle.y * scale;
   if (bite > 0 && sandwich) {
     diner.localToWorld(held.copy(sandwich));
-    meal.position.lerp(held, smooth(bite, 0, 0.08));
+    meal.position.copy(held);
   }
   meal.position.sub(middle.multiplyScalar(scale).applyQuaternion(meal.quaternion));
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { configureCharacterMaterial } from './wardrobe.js';
 import { template, surfaceData, surfaceGeometry, gripArc } from './characterSurface.js';
 import { graspHandle } from './turner.js';
+import { holdSandwich } from './sandwich.js';
 import { bitePose } from './cutlery.js';
 import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
 import asset from './assets/character.json' with { type: 'json' };
@@ -35,7 +36,22 @@ export function createCharacter(data, isStaff = true, detail = false) {
     return result;
   });
   bones.forEach((bone, i) => (asset.bones[i].parent < 0 ? mesh : bones[asset.bones[i].parent]).add(bone));
-  const skeleton = new THREE.Skeleton(bones, asset.bones.map(bone => new THREE.Matrix4().fromArray(bone.inverse)));
+  const inverses = asset.bones.map(bone => new THREE.Matrix4().fromArray(bone.inverse));
+  // A wide sandwich needs an opposed thumb. Give each guest two extra
+  // joints without changing the source rig, fork pose or morph textures.
+  if (!isStaff) {
+    for (const side of ['L', 'R']) {
+      const sign = side === 'L' ? -1 : 1;
+      const joint = new THREE.Bone(), hand = names['hand' + side];
+      joint.name = 'thumb' + side;
+      joint.position.set(0.37 * sign, 0.778, 0.033).applyMatrix4(inverses[hand]);
+      bones[hand].add(joint);
+      bones.push(joint);
+      const inverse = new THREE.Matrix4().makeTranslation(joint.position.clone().negate());
+      inverses.push(inverse.multiply(inverses[hand]));
+    }
+  }
+  const skeleton = new THREE.Skeleton(bones, inverses);
   mesh.updateMatrixWorld(true); mesh.bind(skeleton, new THREE.Matrix4()); skeleton.computeBoneTexture();
   // This envelope includes the inspected poses, interpolations, and the bounded
   // runtime IK reach. Raycasting still tests the actual skinned triangles.
@@ -105,6 +121,22 @@ function palmOrientation(side, direction, normal) {
   };
   return basis(direction, normal).multiply(basis(localLong, localNormal).invert());
 }
+const thumbFrames = {};
+for (const side of ['L', 'R']) {
+  const hand = rest[names['hand' + side]].orientation;
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(hand);
+  const lateral = front.clone().cross(forward).normalize();
+  const basis = new THREE.Matrix4().makeBasis(lateral, front, lateral.clone().cross(front));
+  thumbFrames[side] = hand.clone().invert().multiply(new THREE.Quaternion().setFromRotationMatrix(basis));
+}
+
+function oppose(joint, side, hand, weight) {
+  const rotation = joint.quaternion;
+  if (!hand || !weight) return rotation.identity();
+  const axis = hand.axis.clone().applyQuaternion(thumbFrames[side]);
+  rotation.setFromAxisAngle(axis, weight * hand.angle);
+}
+
 function twist(bone, angle) {
   bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), angle));
 }
@@ -274,6 +306,7 @@ function serviceArms(group, heading, forward, distance, service) {
   const left = right.clone().negate();
   m.bite = 0;
   m.sandwich = null;
+  m.hold = null;
   m.fork = null;
   if (service?.resting && m.seated > 0.001) {
     // Brace against the upper legs, following their actual changing angle.
@@ -298,26 +331,18 @@ function serviceArms(group, heading, forward, distance, service) {
       const restTime = Math.sin(2.3 * clock + u.seed);
       palmLeft.set(-0.19 - 0.016 * restTime, 0.894, edge + 0.018);
       palmRight.set(0.20, 0.89 + 0.007 * (1 + wave), edge + 0.018 * restTime);
-      const interval = service.meal?.interval || 3.65;
-      const phase = (progress % interval) / interval;
       if (active === 'sandwich' && service.meal) {
-        const { portion } = service.meal;
-        const grip = (smooth(phase, 0.055, 0.20) - smooth(phase, 0.82, 0.97)) * weight;
-        const lift = (smooth(phase, 0.207, 0.45) - smooth(phase, 0.56, 0.81)) * weight;
-        const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
-        group.worldToLocal(mouth);
-        const width = portion === 1 ? 0.065 : 0.096;
-        const end = mouth.add(new THREE.Vector3(0, -0.019, portion === 3 ? 0.078 : portion === 2 ? 0.064 : 0.049));
-        const center = new THREE.Vector3(0, 0.925, distance - 0.27).lerp(end, lift);
-        center.y += 0.041 * Math.sin(lift * Math.PI);
-        const grasp = center.clone();
-        grasp.y -= 0.016;
-        grasp.z -= 0.038 * (1 - lift);
-        palmLeft.lerp(grasp.clone().addScaledVector(crossBody, -width), grip);
-        palmRight.lerp(grasp.addScaledVector(crossBody, width), grip);
-        angle = grip;
-        m.bite = lift;
-        m.sandwich = center;
+        const mouth = group.worldToLocal(mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld));
+        const hold = holdSandwich(service.meal, progress, distance, mouth, weight);
+        m.hold = hold;
+        palmLeft.set(-0.217 - 0.01 * restTime, 0.9, edge - 0.016);
+        palmRight.set(0.217, 0.9, edge - 0.011 + 0.01 * restTime);
+        palmLeft.lerp(hold.left.palm.clone().applyQuaternion(hold.tilt).add(hold.anchor), hold.grip);
+        palmRight.lerp(hold.right.palm.clone().applyQuaternion(hold.tilt).add(hold.anchor), hold.grip);
+        const clearance = Math.sin(Math.PI * hold.grip) * 0.052;
+        palmLeft.y += clearance; palmRight.y += clearance;
+        m.bite = hold.lift;
+        m.sandwich = hold.center;
       }
       if (action === 'eat' && service.meal) {
         const mouth = group.worldToLocal(mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld));
@@ -351,12 +376,22 @@ function serviceArms(group, heading, forward, distance, service) {
     const tuck = Math.max(smooth(service?.chairSlide || 0, 0, 0.116), 1 - smooth(m.seated, 0.82, 0.998));
     palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
     palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
-    const twoHands = active === 'menu' || active === 'sandwich';
-    const supporting = down.clone().lerp(right, twoHands ? angle : 0).normalize();
-    if (recover) supporting.applyAxisAngle(right, -recover);
-    reach(group, 'L', m.seated, palmLeft, supporting, forward);
+    const supporting = down.clone().lerp(right, angle).normalize();
     const normal = down.clone().lerp(left, angle).normalize();
-    const dir = forward.clone();
+    const dir = forward.clone(), offHand = forward.clone();
+    const grip = m.hold;
+    if (grip) {
+      const reach = grip.grip;
+      const orientation = heading.clone().multiply(grip.tilt);
+      supporting.lerp(grip.left.normal.clone().applyQuaternion(orientation), reach).normalize();
+      offHand.lerp(grip.left.direction.clone().applyQuaternion(orientation), reach).normalize();
+      normal.lerp(grip.right.normal.clone().applyQuaternion(orientation), reach).normalize();
+      dir.lerp(grip.right.direction.clone().applyQuaternion(orientation), reach).normalize();
+      m.elbows = grip.left.elbow * reach * (0.7 + 0.3 * grip.lift);
+    }
+    if (recover) supporting.applyAxisAngle(right, -recover);
+    reach(group, 'L', m.seated, palmLeft, supporting, offHand);
+    if (grip) m.elbows = grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
     if (m.fork) {
       normal.lerp(m.fork.normal.applyQuaternion(heading), m.fork.take).normalize();
       dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
@@ -763,10 +798,18 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const listen = reply && !reply.server ? reply.attention : 0;
     const read = motion.gesture === 'menu' && !reply ? motion.actionWeight * 0.149 : 0;
     turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
-      0.078 * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read + receiving +
+      (motion.gesture === 'sandwich' ? -0.309 : 0.078) * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read + receiving +
       0.085 * (reply?.nod || 0) - 0.365 * listen);
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
-    u.mesh.morphTargetInfluences[0] = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
+    let blink = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
+    if (motion.gesture === 'sandwich' && dining) {
+      // Narrow the eyes as the crown crosses the bottom of the visual field.
+      const bite = Math.floor(service.progress / dining.interval);
+      const blinkAtContact = bite === 0 || Math.sin(7.9 * bite + u.seed) > 0.25;
+      const close = smooth(bitePhase, 0.434, 0.473) - smooth(bitePhase, 0.508, 0.563);
+      blink = Math.max(blink, lift * 0.17 + close * (blinkAtContact ? 0.83 : 0.18));
+    }
+    u.mesh.morphTargetInfluences[0] = blink;
     u.mesh.morphTargetInfluences[1] = articulation(service, bitePhase, motion.actionWeight);
   }
   for (const [side, sign] of [['L', -1], ['R', 1]]) {
@@ -852,6 +895,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // surface each frame against grass/floor, rather than trusting bind endpoints.
   groundCharacter(group, support);
   serviceArms(group, heading, forward, tableDistance, service);
+  if (bones.thumbL) {
+    oppose(bones.thumbL, 'L', motion.hold?.left, motion.hold?.grip);
+    oppose(bones.thumbR, 'R', motion.hold?.right, motion.hold?.grip);
+  }
   group.updateMatrixWorld(true); u.skeleton.update();
   const grasping = u.mesh.morphTargetInfluences;
   const w = motion.actionWeight, hold = motion.gesture;
@@ -867,7 +914,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     gripR = motion.flip ? pan : tool;
   }
   if (hold === 'fry') gripR = 0.92 * w * (service?.plating?.hold || 0);
-  if (hold === 'sandwich') gripL = gripR = 0.31 * w;
+  if (motion.hold) {
+    gripL = motion.hold.grip * motion.hold.left.curl;
+    gripR = motion.hold.grip * motion.hold.right.curl;
+  }
   if (parcel?.hold) gripL = gripR = 0.64 * parcel.hold;
   if (hold === 'menu') gripL = gripR = 0.35 * w;
   if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
@@ -912,5 +962,5 @@ export function characterSourceVertex(group, index) {
 // Clothing and hair vary by person. The shared Blender core stays fixed.
 export const characterMetrics = Object.freeze({
   bodyVertices: asset.positions.length / 3, baseCompiledVertices: template.positions.length / 3,
-  baseTriangles: template.indices.length / 3, bones: asset.bones.length, bodyDrawCalls: 1, indicatorDrawCalls: 1,
+  baseTriangles: template.indices.length / 3, bones: asset.bones.length, guestBones: asset.bones.length + 2, bodyDrawCalls: 1, indicatorDrawCalls: 1,
 });

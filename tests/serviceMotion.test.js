@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Group, Vector3 } from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
+import { burgerPose } from '../src/cuisine.js';
 import { chairInset, choreograph, mealCycle, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { createGame, tick, dispatch, serialize, deserialize } from '../src/engine.js';
 
@@ -168,23 +169,34 @@ test('a diner holds the sandwich with both palms and returns it to the same plat
   const plan = servicePlan(game, guest, id => game.objects.find(o => o.id === id));
   assert.equal(plan.action, 'sandwich');
   assert.equal(plan.meal.portion, 3);
-  const plate = new Vector3(0, 0.925, 0.73 - chairInset);
+  const plate = new Vector3(0, 0.845, 0.73 - chairInset);
   const portions = new Set();
   try {
     for (let progress = 0; progress < guest.mealTime; progress += 1 / 60) {
-      const meal = mealCycle({ timer: progress, mealTime: guest.mealTime });
+      const meal = mealCycle({ ...guest, timer: Math.floor(progress * 4) / 4 });
+      const food = burgerPose(meal.bites, meal.totalBites);
+      if (food) plate.y = 0.845 + food.center.y * 0.9;
       portions.add(meal.portion);
       updateCharacter(diner, { dt: 1 / 60, snap: !progress, seated: true, tableDistance: 1 - chairInset,
         service: { clock: 23 + progress, progress, meal, action: 'sandwich' } });
       const { bite, sandwich } = u.motion;
-      if (bite === 0) assert.ok(sandwich.distanceTo(plate) < 1e-6);
-      if (bite > 0.99) {
+      if (bite === 0 && food) assert.ok(sandwich.distanceTo(plate) < 1e-6);
+      if (!food) {
+        const phase = (progress % meal.interval) / meal.interval;
+        if (phase > 0.85) assert.equal(u.motion.hold.grip, 0);
+      } else if (bite > 0.99) {
         assert.ok(sandwich.y > 1.15 && sandwich.z < 0.54, 'lift toward face');
         for (const side of ['L', 'R']) {
           const palm = u.palms[side].clone().applyMatrix4(u.bones['hand' + side].matrixWorld);
-          const offset = palm.sub(sandwich);
-          assert.ok(Math.abs(offset.y) < 0.025 && Math.abs(offset.z) < 0.01);
-          assert.ok((side === 'L' ? -1 : 1) * offset.x > 0.06 && Math.abs(offset.x) < 0.105);
+          const { hold } = u.motion;
+          const target = side === 'L' ? hold.left.palm : hold.right.palm;
+          const expected = target.clone().applyQuaternion(hold.tilt).add(hold.anchor);
+          assert.ok(palm.distanceTo(expected) < 0.001, 'follow the surviving edges');
+          const elbow = u.bones['forearm' + side].getWorldPosition(new Vector3());
+          assert.ok(elbow.y < 1.11 && elbow.y < sandwich.y - 0.06, 'arms clear the face');
+          const wrist = u.bones['hand' + side].getWorldDirection(new Vector3());
+          const axis = u.bones['forearm' + side].getWorldDirection(new Vector3());
+          assert.ok(wrist.angleTo(axis) < Math.PI / 3, 'no folded wrist');
         }
       }
     }

@@ -6,9 +6,10 @@ import asset from '../../src/assets/character.json' with { type: 'json' };
 // tip. Walk from the boundary so neither handedness nor X classifies a pad.
 export function digits(mesh, side) {
   const hand = asset.bones.findIndex(bone => bone.name === 'hand' + side);
+  const thumb = asset.bones.length + (side === 'L' ? 0 : 1);
   const graph = new Map(), boundary = new Map(), faces = [];
   for (let i = template.positions.length / 3; i < mesh.position.length / 3; i++) {
-    if (mesh.skinIndex[4 * i] === hand) graph.set(i, new Set());
+    if (mesh.skinIndex[4 * i] === hand || mesh.skinIndex[4 * i] === thumb) graph.set(i, new Set());
   }
   for (let j = 0; j < mesh.index.length; j += 3) {
     const face = mesh.index.subarray(j, j + 3);
