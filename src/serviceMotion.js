@@ -252,7 +252,7 @@ export function servicePlan(game, actor, findObject, findWare) {
   switch (actor.task) {
     case 'cooking':
       if (order?.state === 'cooking') {
-        plan.action = ['stove', 'oven', 'fryer'].includes(destination?.type) ? 'cook' : 'prep';
+        plan.action = destination?.type === 'fryer' ? 'fry' : ['stove', 'oven'].includes(destination?.type) ? 'cook' : 'prep';
         if (destination?.type === 'stove') plan.flip = panPlacement(destination, actor).flip;
       }
       break;

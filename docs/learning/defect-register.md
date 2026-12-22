@@ -74,3 +74,6 @@ An arriving and departing guest could occupy each other's torso even with separa
 
 
 The plate for a hot order overlapped the fryer and the cook could reach across the well from the back. A separate ceramic landing supports the plate. Both kitchen and floor staff approach from the side of the basket grip, with an open-side fallback when the cabinet faces a solid object. Tests in tests/fryer.test.js and tests/fryerService.test.js check the physical clearance, all four orientations, a blocked side, a save and an order through pickup.
+
+
+At the end of a deep-fried order, the ready tick removes the cook from the ticket. The hand used to drop about 73 cm in one 120 Hz frame when the prop contact disappeared. It now releases the handle into a short withdrawal preserved in arm space. Tests in tests/fryMotion.test.js exercise this transition through actual dispatch, arm joints and basket geometry. They check the wire sides, oil tank and cup, in-flight centers and final plate vertices. The trajectories and finger curl approximate contact. They do not resolve collisions between every fingertip, handle or potato.

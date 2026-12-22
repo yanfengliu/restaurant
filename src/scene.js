@@ -148,7 +148,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  const { ingredientModel, wareModel, burgerParts, morsel } = createCuisine({ addMesh, material });
+  const { ingredientModel, wareModel, burgerParts, fryPieces, morsel } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -410,7 +410,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
   const contacts = ambientContacts(scene);
   const rinse = createRinse(scene);
-  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts });
+  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces });
   let actors = [];
   function makePerson(data, staff) {
     const group = personModel(data, staff);
@@ -503,7 +503,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   const chairs = [], forks = [];
   const settingsInUse = new Map();
-  let syncChairs, syncForks;
+  let syncChairs, syncForks, syncBaskets;
   function syncService(reset) {
     street.sync(game, reset);
     hearth.update(game, objects, reset);
@@ -558,7 +558,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
     const time = game.elapsed + fraction;
     street.draw(game, fraction);
-    hearth.draw(time);
+    if (hearth.draw(time)) syncBaskets();
     drawWashers(fraction);
     rinse.draw(fraction);
     // Compute paths first so every pair uses positions from the same frame.
@@ -712,6 +712,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
           scale = 0.9;
         }
         if (order?.state === 'ready') recipeId = order.recipeId;
+        if (order?.state === 'cooking' && order.recipeId === 'fries') recipeId = 'dip';
         if (order) scale = 0.9;
       }
       if(!parent){removeProp(wareProps,unit.id);continue;}
@@ -769,7 +770,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
           }
         }
         syncForks = batches.repeat('cutlery', [forks]);
-        batches.replace('furnishings', furnishings, node => skipContents(node) || node.name.startsWith('fork-'));
+        const baskets = furnishings.filter(item => item.userData.data.type === 'fryer').map(item => item.getObjectByName('fry-basket'));
+        syncBaskets = batches.repeat('fry-baskets', [baskets]);
+        batches.replace('furnishings', furnishings, node => skipContents(node) || node.name.startsWith('fork-') || node.name === 'fry-basket');
       }
       if (appliancesDirty) {
         machines.length = 0;

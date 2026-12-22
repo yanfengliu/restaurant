@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { FRYER } from './fryer.js';
+import { fryStation } from './fryMotion.js';
 import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { RECIPES } from './catalog.js';
 
@@ -121,7 +123,7 @@ function vapour(scene) {
   return mist;
 }
 
-export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts }) {
+export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces }) {
   const glow = new THREE.PointLight(0xff843b, 0, 1.68, 2);
   const mist = vapour(scene);
   const cycle = new THREE.Color();
@@ -175,6 +177,7 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     poses.clear();
     for (const [id, record] of pans) {
       if (reset || record.source !== objects.get(id)) {
+        record.fryer?.dispose();
         clearChildren(record.pan); clearChildren(record.ingredients);
         scene.remove(record.pan, record.ingredients);
         pans.delete(id);
@@ -189,7 +192,10 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       record.frying = type === 'fryer';
       record.pan.rotation.y = source.rotation.y;
       record.pan.position.copy(hotRing).applyQuaternion(source.quaternion).add(source.position);
-      if (record.frying) record.pan.position.copy(source.position).y += 1.17;
+      if (record.frying) {
+        record.pan.position.copy(FRYER.contact).setY(FRYER.oilY - 0.1).applyQuaternion(source.quaternion).add(source.position);
+        record.fryer = fryStation(source, record.ingredients, fryPieces(record.ingredients), material);
+      }
       record.plate.copy(pass).applyQuaternion(source.quaternion).add(source.position);
       pans.set(id, record);
     }
@@ -207,7 +213,11 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       record.start = now - order.progress;
       record.end = record.start + duration.get(order.recipeId);
       record.rotation = source.rotation.y;
-      loadFood(record, record.frying ? null : order.recipeId);
+      if (record.frying) {
+        poses.set(cook.id, record.fryer.motion);
+        continue;
+      }
+      loadFood(record, order.recipeId);
       if (record.parts) {
         record.ingredients.position.set(0, 0, 0);
         record.ingredients.rotation.set(0, 0, 0);
@@ -219,18 +229,20 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       }
     }
     for (const record of pans.values()) {
-      if (record.active) continue;
+      if (record.active || record.frying) continue;
       if (record.recipe) record.end = Math.min(now, record.end);
       loadFood(record, null);
     }
   }
   function draw(clock) {
+    let moved = false;
     glow.intensity = 0; mist.count = 0;
     mist.material.uniforms.clock.value = clock;
     for (const p of pans.values()) {
       p.pan.visible = !p.frying;
       p.burner.visible = p.active;
       p.ingredients.visible = p.active;
+      if (p.fryer?.draw(p.active, clock - p.start, p.end - clock)) moved = true;
       if (p.parts) plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose);
       if (p.active && !p.frying && !glow.intensity) {
         glow.intensity = 0.28 + Math.sin(clock * 15) * 0.019;
@@ -246,9 +258,11 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     }
     mist.visible = mist.count > 0;
     if (mist.visible) mist.instanceMatrix.needsUpdate = mist.instanceColor.needsUpdate = true;
+    return moved;
   }
   function dispose() {
     mist.geometry.dispose(); mist.material.dispose(); mist.dispose(); glow.dispose();
+    for (const record of pans.values()) record.fryer?.dispose();
     pans.clear();
   }
   return { update, draw, dispose, pose: id => poses.get(id) };

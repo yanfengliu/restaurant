@@ -283,18 +283,24 @@ function salad(m, stage) {
   }
 }
 
-function fryPlate(m, stage) {
+function dip(m, stage) {
   m.turn([[0, 12, 0x904e1f], [38, 13, 0x813518], [42, 22, glaze], [46, 54, glaze],
     [46, 58, ochre], [41, 58, ivory], [39, 53, ivory], [39, 40 + 3 * stage, 0x9d1c0b],
     [24, 42 + 3 * stage, 0xdb2910], [0, 44 + 3 * stage, 0xff4815]], 14,
-  (x, y, z) => [x - 74, y, z - 37]);
+  (x, y, z) => [x - 80, y, z - 39]);
+}
+
+function fryPlate(m, stage, pieces) {
+  if (!pieces) dip(m, stage);
   for (let i = 0; i < stage * 5; i++) {
     const layer = Math.floor(i / 5), row = i % 5;
-    const a = [-1.21, 0.19, -0.94][layer] + sin(i * 6.9) * 0.25;
-    const x = 31 + sin(i * 4) * 9 + (row - 2) * 22 * sin(a);
-    const z = 17 + 17 * sin(1.82 * i) + (row - 2) * 22 * cos(a);
-    const y = 22 + layer * 18 + layer * cos(i * 17);
-    const slope = (1 + layer * 3) * sin(i * 8), half = 61 + 13 * cos(i * 7.8);
+    const a = [-1.4, 0.075, -0.99][layer] + sin(i * 6.9) * 0.061;
+    const along = 8 * sin(i * 4);
+    const x = 40 + along * cos(a) + (row - 2) * 22.6 * sin(a);
+    const z = 12 - along * sin(a) + (row - 2) * 22.6 * cos(a);
+    const y = 23.2 + layer * 19.9 + layer * cos(i * 17);
+    if (pieces) pieces.push({ start: m.positions.length / 3, x: x / 1000, y: y / 1000, z: z / 1000, yaw: a });
+    const slope = (0.93 + layer * 1.6) * sin(i * 8), half = 60 + 9 * cos(i * 7.8);
     const top = [0xffd13d, 0xffaf19, 0xffc22a][i % 3];
     const golden = [0xaf550d, 0xe69119, 0xd77614][i % 3];
     let previous;
@@ -515,7 +521,8 @@ export function createCuisine({ addMesh, material }) {
     if (type === 'plate' || type === 'bowl') {
       ceramic(m, type === 'bowl', Boolean(recipeId && stage && !dirty));
       if (recipeId && !dirty) {
-        if (stage && recipeId === 'burger') {
+        if (recipeId === 'dip') dip(m, 3);
+        else if (stage && recipeId === 'burger') {
           const sandwich = new Sculpture();
           burger(sandwich, stage);
           addMesh(group, sandwich.geometry(), finish).name = 'sandwich';
@@ -530,6 +537,23 @@ export function createCuisine({ addMesh, material }) {
     if (dirty) soiled(m, type, pattern);
     addMesh(group, m.geometry(), type === 'pan' ? metal : finish);
     return group;
+  }
+
+  // One dynamic draw. Retain ranges in the finished geometry so no piece
+  // changes shape, surface or placement when the order becomes ready.
+  function fryPieces(parent) {
+    const m = new Sculpture(), pieces = [];
+    fryPlate(m, 3, pieces);
+    const mesh = addMesh(parent, m.geometry(), finish);
+    mesh.scale.setScalar(0.9);
+    mesh.frustumCulled = false;
+    const { position, normal } = mesh.geometry.attributes;
+    for (let i = 0; i < pieces.length; i++) {
+      pieces[i].end = pieces[i + 1]?.start ?? position.count;
+    }
+    position.setUsage(THREE.DynamicDrawUsage);
+    normal.setUsage(THREE.DynamicDrawUsage);
+    return { mesh, pieces, rest: position.clone(), normals: normal.clone() };
   }
 
   function burgerParts(parent) {
@@ -574,5 +598,5 @@ export function createCuisine({ addMesh, material }) {
     bite.userData.recipe = recipe;
     return bite;
   }
-  return { wareModel, ingredientModel, burgerParts, morsel };
+  return { wareModel, ingredientModel, burgerParts, fryPieces, morsel };
 }

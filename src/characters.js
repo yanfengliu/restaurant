@@ -381,6 +381,23 @@ function serviceArms(group, heading, forward, distance, service) {
   if (m.seated < 0.01 && weight > 0.001) {
     const stir = 5.3 * clock + 0.38 * Math.sin(4 * clock);
     const chop = Math.sin(11 * clock);
+    if (active === 'fry' && service?.plating?.frying) {
+      const { hold, grip, fingers, normal, roll } = service.plating;
+      m.elbows = 0.19 + 0.382 * roll;
+      // Open away from the grip so the thumb clears the wood on release.
+      const tool = group.worldToLocal(grip.clone().addScaledVector(normal, -0.0265 - (1 - hold) * 0.053));
+      tool.y -= (1 - hold) * 0.033;
+      reach(group, 'R', weight, tool, normal, fingers);
+      const spare = new THREE.Vector3(-0.28 - roll * 0.061, 1.034 + 0.012 * wave, 0.399);
+      reach(group, 'L', weight, spare, down, forward);
+      // The ticket loses its cook at the ready tick. Keep the last free
+      // arm pose in the actor's frame while stepping back from the fryer.
+      m.fryRelease ??= ['upperArmL', 'forearmL', 'handL', 'upperArmR', 'forearmR', 'handR']
+        .map(name => ({ bone: u.bones[name], pose: new THREE.Quaternion() }));
+      for (const { bone, pose } of m.fryRelease) pose.copy(bone.quaternion);
+    } else if (active === 'fry' && m.fryRelease) {
+      for (const { bone, pose } of m.fryRelease) bone.quaternion.slerp(pose, weight);
+    }
     if (active === 'cook' || active === 'prep') {
       const cutting = active === 'prep';
       const flip = active === 'cook' && service?.flip;
@@ -673,7 +690,14 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (action === 'cook') motion.flip = service.flip;
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
-  motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
+  if (motion.gesture === 'fry') {
+    motion.fryBlend = initial ? Number(Boolean(active))
+      : clamp((motion.fryBlend || 0) + (active ? 2.48 : -2.86) * dt, 0, 1);
+    motion.actionWeight = smooth(motion.fryBlend, 0, 1);
+  } else {
+    motion.fryBlend = 0;
+    motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
+  }
   if (carrying && motion.touch > 0.6) motion.carry = 1;
   if (service?.basin) {
     motion.carry = 0;
@@ -704,8 +728,9 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
   const washing = service?.basin ? motion.actionWeight : 0;
   const reply = service?.conversation;
-  const working = ['cook', 'prep', 'clean'].includes(motion.gesture) ? motion.actionWeight : 0.31 * washing;
+  const working = ['cook', 'prep', 'fry', 'clean'].includes(motion.gesture) ? motion.actionWeight : 0.31 * washing;
   const finishing = (service?.plating?.lean || 0) * working;
+  const pour = (service?.plating?.roll || 0) * working;
   const dining = service?.meal;
   const bitePhase = dining ? (service.progress % dining.interval) / dining.interval : 0;
   const lift = smooth(bitePhase, 0.2, 0.447) - smooth(bitePhase, 0.56, 0.823);
@@ -727,7 +752,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // against the legs. The small sway stays over the loaded foot.
   bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward - 0.018 * lean - 0.056 * rackReach + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
   bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.038 * lean - 0.089 * rackReach + 0.035 * balancing;
-  bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
+  bones.root.position.x += -0.061 * pour - 0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
   turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
@@ -842,6 +867,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     if (hold === 'cook' && motion.flip) gripL = w * 0.85;
     else gripR = w * 0.85;
   }
+  if (hold === 'fry') gripR = 0.92 * w * (service?.plating?.hold || 0);
   if (hold === 'sandwich') gripL = gripR = 0.31 * w;
   if (hold === 'menu') gripL = gripR = 0.35 * w;
   if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
