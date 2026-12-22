@@ -49,3 +49,5 @@ Compare fixed-step results at different display rates, test a blocked and reopen
 ## Outcome
 
 The original main checkout was clean and four commits ahead of its tracking branch. The offline gallery at output/gallery/living-restaurant/index.html has the baseline room, close views and clip. The original production run at 1080p on the RTX 4090 took 5.9 ms median and 11.6 ms p95 at 3×, with 2,271 median draws. The first batching pass took 1.8 and 2.7 ms with 54 draws in a comparable 12-second run. Updated art, service and verification remain in progress.
+
+The service worker completed reservation changes, replay tests and a 64-seed cohort. The tailor completed the skinned wardrobe, food and tableware. The gallery worker retained matched 18-second recordings and manifest data. The [first blind comparisons](reviews/0_implementation.md) selected the animated service at 78aced5 in all three cases. The food milestone at 9ef518b adds a two-hand grip. Next work covers the table, chair approach, plate visibility and shadows, then the wider room, interface, final independent review and performance.
