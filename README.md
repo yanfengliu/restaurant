@@ -24,7 +24,7 @@ Open the localhost URL printed by Vite. The starter bistro begins service immedi
 - **Finances:** watch sales, expenses, cash, and service activity.
 - **Goals:** choose from six restaurant challenges or play freely.
 
-Use **WASD**, **Shift-drag**, or middle-drag to pan the camera, **right-drag** to orbit, and scroll to zoom. **Q / E** also rotate the view. **B** opens Build, **M** opens Menu, **R** rotates furniture, **Delete** selects removal, **Space** pauses, and **Esc** cancels. The camera controls also offer an overhead view and full, cutaway, or low walls. Use Catalog or Build to reopen the construction catalog, or Esc / Cancel to clear the active tool.
+Use **WASD**, **Shift-drag**, or middle-drag to pan the camera, **right-drag** to orbit, and scroll to zoom around the pointer. **Q / E** rotate the view. Double-click a guest or employee, or select them and press **F**, to follow their shift. Pan to stop tracking and press **Home** to return to the room cutaway. **B** opens Build, **M** opens Menu, **R** rotates furniture, **Delete** selects removal, **Space** pauses, and **Esc** cancels. The camera controls also offer an overhead view and full, cutaway, or low walls. Use Catalog or Build to reopen the construction catalog, or Esc / Cancel to clear the active tool.
 
 The calendar uses 15 simulation seconds per game day and 30 days per month. Wages accrue after hiring while simulation time advances, and are paid at each day boundary or when an employee is dismissed. Dishwashers wait for five dirty dishes, wash unattended, then staff return clean dishes to cabinets; sinks retain their single-dish process. Pause and speed controls affect service and deliveries together.
 

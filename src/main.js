@@ -22,6 +22,7 @@ const iconPaths = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   arrow: '<path d="m9 5 7 7-7 7"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  focus: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/>',
   play: '<path d="m8 4 12 8-12 8Z"/>',
   rotate: '<path d="M20 7a8 8 0 1 0 0 10M20 3v5h-5"/>',
   move: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
@@ -44,7 +45,7 @@ const iconPaths = {
   calendar: '<path d="M3 5h18v16H3ZM3 10h18M7 2v6M17 2v6M7 14h2M14 14h2M7 18h2"/>',
 };
 const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.table}</svg>`;
-const ui = { panel: null, ingredientsOpen: false, inventoryOpen: false, ingredientStorage: 'shelf', staffTab: 'priorities', recipeId: null, category: 'construction', tool: null, rotation: 0, selected: null, hover: null, view: 'isometric', wallMode: 'full', azimuth: Math.PI * 3 / 4, dirty: true, modal: null, lastSpeed: 1 };
+const ui = { panel: null, ingredientsOpen: false, inventoryOpen: false, ingredientStorage: 'shelf', staffTab: 'priorities', recipeId: null, category: 'construction', tool: null, rotation: 0, selected: null, hover: null, view: 'isometric', wallMode: 'cutaway', following: null, azimuth: -0.71, dirty: true, modal: null, lastSpeed: 1 };
 const panKeys = new Set();
 let game;
 let savedAt = 0;
@@ -84,9 +85,10 @@ app.innerHTML = `
     <aside id="inspector" class="inspector" aria-label="Selected item" hidden></aside>
     <div id="tool-banner" class="tool-banner" hidden></div>
     <div class="camera-tools" aria-label="Camera controls">
+      <button class="icon-button" data-action="frame-room" title="Center restaurant (Home)" aria-label="Center restaurant">${icon('focus')}</button>
       <button class="icon-button" data-action="rotate-camera" data-direction="-1" title="Rotate camera left (Q)" aria-label="Rotate camera left">${icon('rotate', 'flip')}</button>
       <button class="icon-button" data-action="view" title="Toggle overhead camera" aria-label="Toggle overhead camera">${icon('eye')}</button>
-      <button class="wall-mode-button" data-action="wall-mode" title="Change wall visibility" aria-label="Change wall visibility: full walls">${icon('build')}<span id="wall-mode-label">Full walls</span></button>
+      <button class="wall-mode-button" data-action="wall-mode" title="Change wall visibility" aria-label="Change wall visibility: cutaway walls">${icon('build')}<span id="wall-mode-label">Cutaway</span></button>
       <button class="icon-button" data-action="rotate-camera" data-direction="1" title="Rotate camera right (E)" aria-label="Rotate camera right">${icon('rotate')}</button>
       <span></span>
       <button class="icon-button" data-action="zoom" data-direction="1" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button>
@@ -133,7 +135,20 @@ try {
         act({ type: 'STROKE', itemType: ui.tool.itemType, cells, rotation: axis === 'z' ? 90 : 0 });
       }
     },
-    onCameraChange: ({ azimuth }) => { if (Number.isFinite(azimuth)) ui.azimuth = azimuth; },
+    onCameraChange: ({ azimuth, view, wallMode }) => {
+      ui.azimuth = azimuth;
+      if (ui.view !== view) { ui.view = view; document.querySelector('#view-label').textContent = view === 'top' ? 'Floor plan' : 'Isometric view'; }
+      if (ui.wallMode !== wallMode) {
+        ui.wallMode = wallMode;
+        document.querySelector('#wall-mode-label').textContent = { full: 'Full walls', cutaway: 'Cutaway', low: 'Low walls' }[wallMode];
+        document.querySelector('.wall-mode-button').setAttribute('aria-label', 'Change wall visibility: ' + wallMode + ' walls');
+      }
+    },
+    onFollowChange: id => {
+      ui.following = id;
+      const button = document.querySelector('[data-action="follow"]');
+      if (button) button.textContent = id === ui.selected ? 'Stop following' : 'Follow';
+    },
     onObjectClick: (id) => {
       if (ui.modal) return;
       if (ui.tool?.type === 'REMOVE') act({ type: 'REMOVE', id });
@@ -407,7 +422,7 @@ function renderInspector(supplies) {
   inspector.hidden = !object && !staff && !guest;
   if (!object && (staff || guest)) {
     const person = staff || guest;
-    inspector.innerHTML = `<div class="panel-heading"><span>${escapeHtml(person.name)}</span><button class="close-button" data-action="close-inspector" aria-label="Close person details">${icon('close')}</button></div><div class="inspector-preview">${personArt(person)}</div><div class="inspector-content"><small>${staff ? 'EMPLOYEE' : 'GUEST'}</small><p>${escapeHtml(staff ? employeeTask(staff) : person.state || 'Enjoying the restaurant')}</p>${staff ? `<div class="inspector-priorities">${TASK_GROUPS.map((group) => `<label>${taskLabel(group)}${priorityButton(staff, group)}</label>`).join('')}</div>${skillBars(staff)}<div class="person-metrics"><span>Salary / month<strong>${money(staff.monthlyWage)}</strong></span><span>Amount owed<strong>${wageMoney(staff.wageAccrued)}</strong></span></div><p class="payroll-note">Paid daily.</p><button class="danger-button" data-action="fire" data-id="${escapeHtml(staff.id)}">Dismiss employee</button>` : `<div class="person-metrics"><span>Happiness<strong>${Math.round(guest.happiness || 0)}%</strong></span><span>Patience<strong>${Math.round(guest.patience || 0)}%</strong></span></div>`}</div>`;
+    inspector.innerHTML = `<div class="panel-heading"><span>${escapeHtml(person.name)}</span><button class="close-button" data-action="close-inspector" aria-label="Close person details">${icon('close')}</button></div><div class="inspector-preview">${personArt(person)}</div><div class="inspector-content"><small>${staff ? 'EMPLOYEE' : 'GUEST'}</small><p>${escapeHtml(staff ? employeeTask(staff) : person.state || 'Enjoying the restaurant')}</p><button class="move-button" data-action="follow" title="Follow with camera (F)">${ui.selected === ui.following ? 'Stop following' : 'Follow'}</button>${staff ? `<div class="inspector-priorities">${TASK_GROUPS.map((group) => `<label>${taskLabel(group)}${priorityButton(staff, group)}</label>`).join('')}</div>${skillBars(staff)}<div class="person-metrics"><span>Salary / month<strong>${money(staff.monthlyWage)}</strong></span><span>Amount owed<strong>${wageMoney(staff.wageAccrued)}</strong></span></div><p class="payroll-note">Paid daily.</p><button class="danger-button" data-action="fire" data-id="${escapeHtml(staff.id)}">Dismiss employee</button>` : `<div class="person-metrics"><span>Happiness<strong>${Math.round(guest.happiness || 0)}%</strong></span><span>Patience<strong>${Math.round(guest.patience || 0)}%</strong></span></div>`}</div>`;
     return;
   }
   if (!object) return;
@@ -480,7 +495,7 @@ function showModal(type) {
   modal.hidden = false;
   const close = `<button class="modal-close icon-button" data-action="close-modal" aria-label="Close dialog">${icon('close')}</button>`;
   let content;
-  if (type === 'help') content = `<span class="eyebrow">WELCOME TO CORNER TABLE</span><h2>A restaurant of your own.</h2><p>Make a welcoming room, put good food on the menu, and take care of the people in it.</p><div class="help-grid"><div>${icon('build')}<strong>Build your space</strong><p>Furnish clear owned ground outdoors, or enclose a room with walls for automatic peach flooring. Click an existing item and choose Move to rearrange it without repurchasing.</p></div><div>${icon('menu')}<strong>Make a menu</strong><p>Select a dish, check its equipment, ingredients and tableware, then add it to the menu. Enabled dishes wait for supplies when stock runs out.</p></div><div>${icon('staff')}<strong>Find your people</strong><p>Compare three candidates and place an employee on clear owned ground. Set serving, cooking, dishwashing and cleaning priorities independently; salary is quoted per month and paid daily.</p></div><div>${icon('star')}<strong>Keep supplies moving</strong><p>Order recurring ingredient batches and prepaid tableware. Dishwashers start with five dirty dishes and wash unattended. Staff load them and return clean dishes to cabinets. Sinks wash one dish at a time. Keep cabinet space and enable dishwashing for an employee.</p></div></div><div class="shortcut-list"><span><kbd>WASD</kbd> Pan camera</span><span><kbd>Shift-drag</kbd> Pan camera</span><span><kbd>Right-drag</kbd> Orbit camera</span><span><kbd>Scroll</kbd> Zoom</span><span><kbd>Q</kbd><kbd>E</kbd> Rotate camera</span><span><kbd>R</kbd> Rotate item</span><span><kbd>Space</kbd> Pause</span><span><kbd>Esc</kbd> Cancel</span><span><kbd>B</kbd> Build</span><span><kbd>M</kbd> Menu</span><span><kbd>Delete</kbd> Remove</span><span>Wall button: full / cutaway / low</span></div><button class="primary-button" data-action="close-modal">Let's make something good ${icon('arrow')}</button>`;
+  if (type === 'help') content = `<span class="eyebrow">WELCOME TO CORNER TABLE</span><h2>A restaurant of your own.</h2><p>Make a welcoming room, put good food on the menu, and take care of the people in it.</p><div class="help-grid"><div>${icon('build')}<strong>Build your space</strong><p>Furnish clear owned ground outdoors, or enclose a room with walls for automatic peach flooring. Click an existing item and choose Move to rearrange it without repurchasing.</p></div><div>${icon('menu')}<strong>Make a menu</strong><p>Select a dish, check its equipment, ingredients and tableware, then add it to the menu. Enabled dishes wait for supplies when stock runs out.</p></div><div>${icon('staff')}<strong>Find your people</strong><p>Compare three candidates and place an employee on clear owned ground. Set serving, cooking, dishwashing and cleaning priorities independently; salary is quoted per month and paid daily.</p></div><div>${icon('star')}<strong>Keep supplies moving</strong><p>Order recurring ingredient batches and prepaid tableware. Dishwashers start with five dirty dishes and wash unattended. Staff load them and return clean dishes to cabinets. Sinks wash one dish at a time. Keep cabinet space and enable dishwashing for an employee.</p></div></div><div class="shortcut-list"><span><kbd>WASD</kbd> Pan camera</span><span><kbd>Shift-drag</kbd> Pan camera</span><span><kbd>Right-drag</kbd> Orbit camera</span><span><kbd>Scroll</kbd> Zoom</span><span><kbd>F</kbd> Follow selection</span><span><kbd>Home</kbd> Frame room</span><span><kbd>Q</kbd><kbd>E</kbd> Rotate camera</span><span><kbd>R</kbd> Rotate item</span><span><kbd>Space</kbd> Pause</span><span><kbd>Esc</kbd> Cancel</span><span><kbd>B</kbd> Build</span><span><kbd>M</kbd> Menu</span><span><kbd>Delete</kbd> Remove</span><span>Wall button: full / cutaway / low</span></div><button class="primary-button" data-action="close-modal">Let's make something good ${icon('arrow')}</button>`;
   else if (type === 'new') content = `<span class="eyebrow">A FRESH START</span><h2>Your next great little place.</h2><p>Choose how to begin. A new restaurant replaces the current restaurant and its browser save.</p><label class="field-label">Restaurant name<input id="new-name" maxlength="40" value="The Corner Table" /></label><div class="new-game-options"><button data-action="start-game" data-mode="sandbox">${icon('table')}<strong>The neighborhood bistro</strong><span>A furnished restaurant and a small team. Jump straight into service.</span>${icon('arrow')}</button><button data-action="start-game" data-mode="empty">${icon('build')}<strong>A blank canvas</strong><span>An empty plot and a starting budget. Build every corner yourself.</span>${icon('arrow')}</button></div>`;
   else if (type === 'rename') content = `<span class="eyebrow">MAKE IT YOURS</span><h2>A name above the door.</h2><form id="rename-form"><label class="field-label">Restaurant name<input id="rename-name" maxlength="40" required value="${escapeHtml(game.name)}" /></label><button class="primary-button" type="submit">Save name ${icon('arrow')}</button></form>`;
   else content = `<span class="eyebrow">TAKE A LITTLE BREAK</span><h2>The Corner Table</h2><p>${automaticSaveBlocked ? 'Your previous save could not be loaded and is kept untouched. Choose Save or New Restaurant to replace it when you are ready.' : 'Your restaurant is saved automatically on this browser every 30 seconds.'}</p><div class="settings-actions"><button data-action="save">${icon('save')}Save restaurant<span>Save the current service</span></button><button data-action="load">${icon('clock')}Load saved restaurant<span>Return to your most recent save</span></button><button data-action="new-game">${icon('plus')}New restaurant<span>Start with a bistro or a blank plot</span></button><button data-action="help">${icon('help')}How to play<span>Controls and a few helpful tips</span></button></div><p class="settings-note">${savedAt ? `Last saved ${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : `Browser save · Version ${game.version}`} · Made for a good little service.</p>`;
@@ -546,15 +561,14 @@ app.addEventListener('click', (event) => {
   }
   else if (action === 'remove-selected') { act({ type: 'REMOVE', id: ui.selected }); ui.selected = null; renderInspector(); }
   else if (action === 'close-inspector') { ui.selected = null; renderInspector(); ui.dirty = true; render(); }
+  else if (action === 'frame-room') scene?.frameRoom();
+  else if (action === 'follow') toggleFollow();
   else if (action === 'rotate-camera') scene?.rotate(Number(button.dataset.direction) * Math.PI / 4);
   else if (action === 'zoom') scene?.zoom(Number(button.dataset.direction) * .2);
   else if (action === 'view') { ui.view = ui.view === 'top' ? 'isometric' : 'top'; scene?.setView(ui.view); render(); }
   else if (action === 'wall-mode') {
     const modes = ['full', 'cutaway', 'low'];
-    ui.wallMode = modes[(modes.indexOf(ui.wallMode) + 1) % modes.length];
-    scene?.setWallMode?.(ui.wallMode);
-    document.querySelector('#wall-mode-label').textContent = { full: 'Full walls', cutaway: 'Cutaway', low: 'Low walls' }[ui.wallMode];
-    button.setAttribute('aria-label', `Change wall visibility: ${ui.wallMode} walls`);
+    scene?.setWallMode?.(modes[(modes.indexOf(ui.wallMode) + 1) % modes.length]);
   }
   else if (action === 'save') save();
   else if (action === 'settings') showModal('settings');
@@ -608,6 +622,11 @@ app.addEventListener('submit', (event) => {
   }
 });
 document.querySelector('#modal').addEventListener('click', (event) => { if (event.target.id === 'modal') closeModal(); });
+function toggleFollow() {
+  const person = [...game.staff, ...game.guests].find(entry => entry.id === ui.selected);
+  if (!person && !ui.following) { toast('Select a guest or employee to follow.'); return; }
+  scene?.follow(ui.following === person?.id ? null : person?.id);
+}
 document.addEventListener('keydown', (event) => {
   if (ui.modal && event.key === 'Tab') {
     const focusable = [...document.querySelectorAll('#modal button, #modal input, #modal select')];
@@ -616,9 +635,11 @@ document.addEventListener('keydown', (event) => {
     else if (!event.shiftKey && index === focusable.length - 1) { event.preventDefault(); focusable[0]?.focus(); }
   }
   if (/INPUT|SELECT|TEXTAREA/.test(event.target.tagName) || event.target.isContentEditable) return;
-  if (event.key === 'Escape') { if (ui.modal) closeModal(); else { setTool(null); ui.panel = null; ui.ingredientsOpen = false; ui.inventoryOpen = false; ui.selected = null; ui.dirty = true; render(); } return; }
+  if (event.key === 'Escape') { if (ui.modal) closeModal(); else { scene?.follow(null); setTool(null); ui.panel = null; ui.ingredientsOpen = false; ui.inventoryOpen = false; ui.selected = null; ui.dirty = true; render(); } return; }
   if (ui.modal || event.ctrlKey || event.metaKey || event.altKey) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) { event.preventDefault(); panKeys.add(event.code); }
+  else if (event.key === 'Home') { event.preventDefault(); scene?.frameRoom(); }
+  else if (event.code === 'KeyF' && !event.repeat) toggleFollow();
   else if (event.code === 'Space') { event.preventDefault(); pause(); }
   else if (event.key.toLowerCase() === 'b') setPanel('build');
   else if (event.key.toLowerCase() === 'm') setPanel('menu');

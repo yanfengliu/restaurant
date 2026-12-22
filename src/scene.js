@@ -32,8 +32,10 @@ export function createScene(container, callbacks = {}) {
   container.appendChild(renderer.domElement);
 
   const camera = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
-  const target = new THREE.Vector3(12, 0, 11.8);
-  let azimuth = Math.PI * 3 / 4, elevation = 0.79, zoomLevel = 1, view = 'isometric', wallMode = 'full';
+  const home = { azimuth: -0.71, pitch: 0.69, zoom: 1.59 };
+  const target = new THREE.Vector3(12, 0.81, 11.5);
+  let azimuth = home.azimuth, elevation = home.pitch, zoomLevel = home.zoom, view = 'isometric', wallMode = 'cutaway';
+  let following = null, autoFrame = true;
   let width = 1, height = 1, disposed = false, needsRender = true, game = null, tool = null, rotation = 0;
   let hover = null, ghost = null, ghostType = null, floorSignature = '', landSignature = '';
   let hoveredId = null;
@@ -741,20 +743,26 @@ export function createScene(container, callbacks = {}) {
   function onPointerMove(event) {
     if(drag&&drag.pointerId!==event.pointerId)return;
     if(drag) {
-      const dx=event.clientX-drag.lastX,dy=event.clientY-drag.lastY;
+      const dx = event.clientX - (drag.moved ? drag.lastX : drag.x), dy = event.clientY - (drag.moved ? drag.lastY : drag.y);
       if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)>5)drag.moved=true;
       if(drag.pan && drag.moved) {
-        const factor=26/height/zoomLevel;
-        target.x += (-dx*Math.cos(azimuth)+dy*Math.sin(azimuth))*factor;
-        target.z += (dx*Math.sin(azimuth)+dy*Math.cos(azimuth))*factor;
-        target.x=clamp(target.x,-4,28);target.z=clamp(target.z,-4,28); updateCamera();
-      } else if(drag.button===2 && drag.moved) { azimuth-=dx*0.008; elevation=clamp(elevation+dy*0.006,0.42,1.4);updateCamera(); }
+        if (following) follow(null);
+        panByPixels(-dx, -dy, 25 / zoomLevel / height);
+      } else if (drag.button === 2 && drag.moved) {
+        azimuth -= dx * 0.008;
+        elevation = clamp(elevation + dy * 0.006, 0.22, 1.4);
+        updateCamera();
+      }
       else if(drag.stroke&&drag.moved){
         const end=pick(event);if(end)drag.endCell=end;
         const stroke=axisStroke(drag.startCell,drag.endCell);
         previewStroke(stroke);
       }
       drag.lastX=event.clientX;drag.lastY=event.clientY;
+      if ((drag.pan || drag.button === 2) && drag.moved) {
+        if (hover) { hover = null; hoveredId = null; callbacks.onHover?.(null); updateHoverVisual(); }
+        return;
+      }
     }
     const next=pick(event); hover=next; hoveredId=next?.objectId || null; callbacks.onHover?.(next); updateHoverVisual();
   }
@@ -775,7 +783,27 @@ export function createScene(container, callbacks = {}) {
     else callbacks.onTileClick?.({x:cell.x,z:cell.z});
   }
   function onPointerLeave() { if(drag)return;hover=null;hoveredId=null;callbacks.onHover?.(null);updateHoverVisual(); }
-  function onWheel(event) { event.preventDefault(); zoomLevel=clamp(zoomLevel*Math.exp(-event.deltaY*0.001),0.55,2.8);updateCamera(); }
+  function panByPixels(dx, dy, units) {
+    const depth = dy / Math.sin(view === 'top' ? 1.54 : elevation);
+    target.x = clamp(target.x + (dx * Math.cos(azimuth) + depth * Math.sin(azimuth)) * units, -4, 28);
+    target.z = clamp(target.z + (-dx * Math.sin(azimuth) + depth * Math.cos(azimuth)) * units, -4, 28);
+    updateCamera();
+  }
+  function onWheel(event) {
+    event.preventDefault();
+    autoFrame = false;
+    const old = zoomLevel, rect = canvas.getBoundingClientRect();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
+    zoomLevel = clamp(old * Math.exp(-delta * 0.001), 0.55, 7.5);
+    if (following) updateCamera();
+    else panByPixels(event.clientX - rect.left - width / 2, event.clientY - rect.top - height / 2, 25 / height * (1 / old - 1 / zoomLevel));
+    onPointerMove(event);
+  }
+  function onDoubleClick(event) {
+    if (tool || event.button || event.shiftKey) return;
+    const id = pick(event)?.objectId;
+    if (people.has(id)) follow(id);
+  }
   function onContext(event){event.preventDefault();}
   function onCancel(event){
     if(!drag||(event&&drag.pointerId!==event.pointerId))return;
@@ -783,9 +811,28 @@ export function createScene(container, callbacks = {}) {
     if(canvas.hasPointerCapture(pointerId))canvas.releasePointerCapture(pointerId);
     clearStrokePreview();updateHoverVisual();
   }
-  const listeners={pointerdown:onPointerDown,pointermove:onPointerMove,pointerup:onPointerUp,pointerleave:onPointerLeave,pointercancel:onCancel,lostpointercapture:onCancel,wheel:onWheel,contextmenu:onContext};
+  const listeners={pointerdown:onPointerDown,pointermove:onPointerMove,pointerup:onPointerUp,pointerleave:onPointerLeave,pointercancel:onCancel,lostpointercapture:onCancel,wheel:onWheel,dblclick:onDoubleClick,contextmenu:onContext};
   for(const [name,fn]of Object.entries(listeners))canvas.addEventListener(name,fn,{passive:false});
 
+  function follow(id) {
+    const person = people.get(id);
+    following = person ? id : null;
+    if (person) {
+      autoFrame = false;
+      target.set(person.position.x, person.position.y + 0.88, person.position.z);
+      zoomLevel = 4.1; elevation = 0.45; view = 'isometric';
+      updateCamera();
+    }
+    callbacks.onFollowChange?.(following);
+  }
+  function frameRoom() {
+    follow(null);
+    target.set(12, 0.81, 11.5);
+    view = 'isometric'; wallMode = 'cutaway'; autoFrame = true;
+    azimuth = home.azimuth; elevation = home.pitch;
+    zoomLevel = Math.min(home.zoom, 1.36 * width / height);
+    updateCamera(); updateHoverVisual();
+  }
   function updateCamera() {
     needsRender = true;
     const heightSpan=25/zoomLevel,aspect=width/height;
@@ -814,6 +861,7 @@ export function createScene(container, callbacks = {}) {
   }
   function resize() {
     ({ width, height } = resizeViewport(renderer, container, false));
+    if (autoFrame) zoomLevel = Math.min(home.zoom, 1.36 * width / height);
     updateCamera();
   }
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
@@ -882,11 +930,21 @@ export function createScene(container, callbacks = {}) {
       u.indicator.visible=!u.isStaff&&(/wait|order|unhappy/.test(state));u.indicator.rotation.copy(camera.rotation);
 
     }
+    if (following) {
+      const person = people.get(following);
+      if (!person) frameRoom();
+      else if (Math.abs(target.x - person.position.x) + Math.abs(target.z - person.position.z) > 0.0001) {
+        const blend = game.speed ? 1 - Math.exp(-dt * 14) : 1;
+        target.x += (person.position.x - target.x) * blend;
+        target.z += (person.position.z - target.z) * blend;
+        updateCamera(); refreshGeometry();
+      }
+    }
     renderer.render(scene, camera);
   }
 
   return {
-    draw,
+    draw, follow, frameRoom,
     update(nextGame, layout = true) {
       if(disposed)return;
       const replaced=game&&game!==nextGame;game=nextGame;
@@ -895,16 +953,16 @@ export function createScene(container, callbacks = {}) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
       } else if (view === 'hygiene') syncFloors();
       syncDishwashers();syncPeople();syncTableProps();syncSupplies();
-      if(replaced)for(const group of people.values())group.userData.resetPlacement=true;
+      if(replaced) { frameRoom(); for(const group of people.values())group.userData.resetPlacement=true; }
       if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },
-    setTool(nextTool) { onCancel();tool=nextTool;rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
+    setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
     setRotation(value) { rotation=Number(value)||0;updateHoverVisual(); },
     setView(nextView) { view=['top','decor','hygiene'].includes(nextView)?nextView:'isometric';floorSignature='';syncFloors();updateCamera(); },
     setWallMode(nextMode){wallMode=['full','cutaway','low'].includes(nextMode)?nextMode:'full';updateCamera();updateHoverVisual();},
-    pan(dx,dz){target.x=clamp(target.x+(Number(dx)||0),-4,28);target.z=clamp(target.z+(Number(dz)||0),-4,28);updateCamera();},
+    pan(dx,dz){if(following)follow(null);target.x=clamp(target.x+(Number(dx)||0),-4,28);target.z=clamp(target.z+(Number(dz)||0),-4,28);updateCamera();},
     rotate(delta) { azimuth+=Number(delta)||0;updateCamera(); },
-    zoom(delta) { zoomLevel=clamp(zoomLevel+(Number(delta)||0),0.55,2.8);updateCamera(); },
+    zoom(delta) { autoFrame=false;zoomLevel=clamp(zoomLevel*Math.exp(Number(delta)||0),0.55,7.5);updateCamera(); },
     resize,
     thumbnail,
     personThumbnail,
