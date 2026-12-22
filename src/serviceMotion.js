@@ -276,14 +276,14 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
       const distance = Math.hypot(dx, dz) || 1;
       const t = clamp((progress - 0.25) / 0.5, 0, 1);
       touch = smooth(t, 0.17, 0.98);
-      const advance = clamp(distance - 0.621, 0, 0.61) * smooth(t, 0.015, 0.88);
+      const advance = clamp(distance - (plan.rack ? 0.765 : 0.621), 0, plan.rack ? 0.22 : 0.61) * smooth(t, 0.015, 0.88);
       stepX = advance * dx / distance;
       stepZ = advance * dz / distance;
       // The hand is to the actor's right. Keep the center of the tray just
       // above it while the server takes the final short step.
       goal = Math.atan2(dx, dz) - Math.asin(clamp(0.202 / (distance - advance), 0, 0.75));
       handoff = new Vector3(0.202, plan.dish.y - 0.026,
-        Math.min(0.68, Math.sqrt(Math.max(0, (distance - advance) ** 2 - 0.202 ** 2))));
+        Math.min(plan.rack ? 0.87 : 0.68, Math.sqrt(Math.max(0, (distance - advance) ** 2 - 0.202 ** 2))));
     }
     const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
     yaw += angleGap(goal, yaw) * (1 - smooth(pace, 0.005, lookAhead));
@@ -315,6 +315,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal, flip: plan.flip },
+    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }

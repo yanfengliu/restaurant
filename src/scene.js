@@ -5,12 +5,12 @@ import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } f
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
-import { kitchen, pass } from './kitchen.js';
+import { cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
-import { getSupplies } from './engine.js';
+import { WASH_SECONDS } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
 const TAU = Math.PI * 2;
@@ -53,7 +53,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const materials = new Map(), geometries = new Set(), textures = new Set(), characters = new Set();
   const modelBaseHeights = new Map();
   const thumbnailCache=new Map();let thumbnailTarget=null;
-  let dishwasherGame=null,dishwasherSignature='';
+  const machines = [];
+  let syncHoods, syncGauges;
   const objects = new Map(), people = new Map(), floorMeshes = new Map(), tableProps = new Map(), stockProps=new Map(), wareProps=new Map();
   const objectLayer = new THREE.Group(), floorLayer = new THREE.Group(), peopleLayer = new THREE.Group(), propsLayer = new THREE.Group();
   // Floor and object layers remain the authoritative picking and preview sources.
@@ -177,49 +178,14 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
       case 'stove': case 'oven':
         line.range(g, color && material(color, { roughness: 0.29 })); break;
-      case 'fridge':
-        box(g,0.85,1.7,0.13,palette.cream,0,0.87,-0.34);box(g,0.85,0.16,0.8,palette.cream,0,0.12,0);box(g,0.85,0.16,0.8,palette.cream,0,1.67,0);
-        for(const x of [-0.37,0.37])box(g,0.11,1.5,0.8,palette.cream,x,0.87,0);
-        for(const y of [0.24,0.7,1.16])box(g,0.68,0.035,0.63,palette.steel,0,y,0);
-        box(g,0.64,1.42,0.025,palette.glass,0,0.9,0.413);box(g,0.04,0.58,0.065,palette.black,-0.28,0.9,0.45);break;
-      case 'counter':
-        box(g,0.98,0.76,0.85,palette.cream,0,0.43,0);box(g,1,0.075,0.96,palette.white,0,0.855,0);box(g,0.94,0.08,0.8,palette.trim,0,0.09,0);
-        for(const x of [-0.24,0.24]){box(g,0.455,0.61,0.025,palette.white,x,0.43,0.44);box(g,0.025,0.14,0.035,palette.black,x+(x<0?0.15:-0.15),0.5,0.465);}break;
+      case 'fridge': line.cooler(g, color && material(color, { roughness: 0.29 })); break;
+      case 'counter': line.counter(g, color && material(color, { roughness: 0.29 })); break;
       case 'prep': line.prep(g, color && material(color, { roughness: 0.29 })); break;
       case 'cuttingboard': line.board(g, true); break;
-      case 'shelf':case 'bigshelf':{
-        const levels=type==='shelf'?3:6,spacing=type==='shelf'?0.45:0.33,top=0.22+(levels-1)*spacing;
-        for(const x of [-0.45,0.45])for(const z of [-0.27,0.27])box(g,0.045,top+0.25,0.045,palette.cream,x,(top+0.25)/2,z);
-        for(let level=0;level<levels;level++)box(g,0.95,0.045,0.62,palette.cream,0,0.2+level*spacing,0);break;}
-      case 'sink':
-        cabinet(g); box(g, 0.6, 0.035, 0.5, palette.steelDark, 0, 0.919, 0.04); box(g, 0.45, 0.038, 0.35, material('#768f90'), 0, 0.935, 0.04);
-        cyl(g, 0.035, 0.35, palette.steel, 0, 1.07, -0.26, 8); box(g, 0.07, 0.045, 0.24, palette.steel, 0, 1.24, -0.16); break;
-      case 'dishwasher': {
-        const rackBlue=material('#6d88bc'),rackDark=material('#526b9d');
-        for(const x of [-0.32,0.32])for(const z of [-0.26,0.26])box(g,0.07,0.09,0.07,palette.trim,x,0.045,z);
-        box(g,0.82,0.71,0.72,palette.cream,0,0.425,0);
-        box(g,0.74,0.54,0.025,palette.white,0,0.4,0.372);
-        box(g,0.018,0.48,0.03,palette.cream,0.18,0.38,0.39);
-        box(g,0.88,0.065,0.79,palette.white,0,0.81,0);
-        box(g,0.72,0.025,0.6,rackDark,0,0.855,0);
-        for(const x of [-0.35,0.35])box(g,0.035,0.085,0.61,rackBlue,x,0.89,0);
-        for(const z of [-0.29,0.29])box(g,0.72,0.085,0.035,rackBlue,0,0.89,z);
-        for(let index=0;index<6;index++)box(g,0.018,0.035,0.53,rackBlue,-0.3+index*0.12,0.9,0);
-        for(const x of [-0.405,0.405])box(g,0.04,1.62,0.04,palette.steel,x,0.94,-0.33);
-        box(g,0.8,0.045,0.04,palette.steel,0,1.73,-0.33);
-        const hood=new THREE.Group();hood.name='dishwasher-hood';hood.position.y=0.52;g.add(hood);
-        box(hood,0.82,0.07,0.76,palette.white,0,1.225,0);
-        for(const x of [-0.375,0.375])box(hood,0.055,0.33,0.7,palette.cream,x,1.025,0);
-        for(const z of [-0.325,0.325])box(hood,0.72,0.33,0.05,palette.cream,0,1.025,z);
-        box(hood,0.65,0.035,0.025,palette.trim,0,1.04,0.359);
-        for(const x of [-0.425,0.425])box(hood,0.04,0.04,0.24,palette.white,x,1.025,0.31);
-        box(hood,0.89,0.04,0.04,palette.white,0,1.025,0.43);
-        box(g,0.69,0.085,0.022,palette.trim,0,0.73,0.384);
-        for(const [index,buttonColor] of ['#cd6861','#d4b64e','#6e9b79','#6b91ba'].entries())box(g,0.062,0.037,0.025,material(buttonColor),-0.18+index*0.12,0.735,0.407);
-        box(g,0.59,0.018,0.012,palette.steelDark,0,0.655,0.395);
-        const washProgress=box(g,1,0.018,0.016,rackBlue,-0.29,0.655,0.404);washProgress.name='dishwasher-progress';washProgress.scale.x=0.001;washProgress.visible=false;
-        break;
-      }
+      case 'shelf': case 'bigshelf':
+        line.shelf(g, type === 'bigshelf', color && material(color, { roughness: 0.29 })); break;
+      case 'sink': line.sink(g, color && material(color, { roughness: 0.29 })); break;
+      case 'dishwasher': line.washer(g); break;
       case 'fryer':
         box(g,0.64,0.25,0.47,palette.steel,0,1.025,0);box(g,0.56,0.035,0.39,palette.black,0,1.158,0);box(g,0.48,0.016,0.31,material('#9b8248'),0,1.18,0);
         for(const x of [-0.16,0,0.16])box(g,0.012,0.02,0.28,palette.steelDark,x,1.2,0);
@@ -267,8 +233,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       case 'divider':
         box(g, 0.94, 0.85, 0.14, palette.wood, 0, 0.45, 0); box(g, 1, 0.065, 0.21, palette.lightwood, 0, 0.91, 0);
         for (const x of [-0.4, 0.4]) box(g, 0.11, 0.94, 0.19, palette.darkwood, x, 0.5, 0); break;
-      case 'bin':
-        cyl(g, 0.23, 0.62, palette.steelDark, 0, 0.32, 0, 10, 0.28); cyl(g, 0.285, 0.05, palette.black, 0, 0.65, 0, 10); cyl(g, 0.18, 0.012, palette.soil, 0, 0.682, 0, 10); break;
+      case 'bin': line.bin(g, color && material(color, { roughness: 0.29 })); break;
       case 'lamp':
         cyl(g, 0.22, 0.055, palette.black, 0, 0.045, 0, 12); cyl(g, 0.035, 1.4, palette.brass, 0, 0.74, 0, 8); cyl(g, 0.3, 0.32, palette.cream, 0, 1.52, 0, 8, 0.17);
         sphere(g, 0.09, material('#ffdd94', { emissive: '#d89e38', emissiveIntensity: 0.4 }), 0, 1.4, 0); break;
@@ -481,17 +446,20 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       positionWallArt(group,data);
     }
   }
-  function syncDishwashers() {
-    const appliances=(game?.objects||[]).filter(data=>data.type==='dishwasher');
-    const signature=JSON.stringify(appliances.map(data=>[data.id,data.washProgress,objects.get(data.id)?.userData.signature]));
-    if(dishwasherGame===game&&dishwasherSignature===signature)return;
-    dishwasherGame=game;dishwasherSignature=signature;appliancesDirty=true;
-    if(!appliances.length)return;
-    for(const machine of getSupplies(game).dishwashers||[]){
-      const group=objects.get(machine.id),hood=group?.getObjectByName('dishwasher-hood'),progress=group?.getObjectByName('dishwasher-progress');
-      if(hood)hood.position.y=machine.washing?0:0.52;
-      if(progress){progress.visible=machine.washing>0;progress.scale.x=Math.max(0.001,machine.progress*0.58);progress.position.x=-0.29+machine.progress*0.29;}
+  function drawWashers(fraction) {
+    let moved = false;
+    for (const { source, gauge, hood } of machines) {
+      const seconds = source.userData.data.washProgress;
+      const cycle = seconds === undefined ? 0 : Math.min(1, (seconds + fraction) / WASH_SECONDS);
+      const width = Math.max(0.001, cycle * 0.58);
+      const lift = hoodLift(cycle);
+      if (width === gauge.scale.x && lift === hood.position.y) continue;
+      gauge.scale.x = width;
+      gauge.position.x = -0.29 + width / 2;
+      hood.position.y = lift;
+      moved = true;
     }
+    if (moved) { syncHoods(); syncGauges(); }
   }
   function personModel(data,isStaff=true) {
     const group=createCharacter(data,isStaff);characters.add(group);return group;
@@ -544,14 +512,64 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     p.y -= groundAt(p.x, p.z);
     return p;
   }
+  function stageReturns() {
+    stow.clear();
+    const incoming = new Map();
+    for (const unit of game.supplies?.ware ?? []) {
+      if (unit.dishwasherId) {
+        const id = unit.dishwasherId;
+        if (!incoming.has(id)) incoming.set(id, new Set());
+        incoming.get(id).add(rackPlaces.get(unit.id).index);
+      }
+    }
+    // The same slot drives the approaching wrist, the upright ware and its
+    // subsequent pickup. Two porters can be on their way to the same rack.
+    for (const actor of game.staff) {
+      if (!actor.wareId || actor.path.length) continue;
+      const target = objects.get(actor.taskTarget);
+      const ware = game.supplies.ware.find(unit => unit.id === actor.wareId);
+      if (!target || !ware) continue;
+      const { position, quaternion } = target;
+      let slot, rack;
+      if (actor.task === 'machine-load' || actor.task === 'machine-unload') {
+        const machine = actor.dishwasherId;
+        if (!incoming.has(machine)) incoming.set(machine, new Set());
+        const occupied = incoming.get(machine);
+        let index = rackPlaces.get(ware.id)?.index;
+        if (index == null) {
+          index = 0;
+          while (occupied.has(index)) index++;
+          occupied.add(index);
+        }
+        slot = rackPose(ware, index);
+        if (slot.tilt) {
+          rack = quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(
+            new THREE.Vector3(0, 0, 1), slot.tilt));
+        }
+      } else if (actor.task === 'machine-return' || actor.task === 'dish-return') {
+        const stored = cleanPlaces.get(ware.id);
+        if (stored?.y >= 0.9) slot = stored;
+      } else if (actor.task === 'dish-to-sink') slot = { x: -0.097, y: 0.924, z: 0.053 };
+      if (!slot) continue;
+      const location = new THREE.Vector3().copy(slot).applyQuaternion(quaternion).add(position);
+      location.y -= groundAt(position.x, position.z);
+      stow.set(actor.id, { location, rack });
+    }
+  }
   const chairs = [];
   let syncChairs;
   function syncService(reset) {
     hearth.update(game, objects, reset);
+    stageReturns();
     const occupied = new Map();
     for (const group of actors) {
       const u = group.userData;
       u.plan = servicePlan(game, u.data, findObject, findWare);
+      const target = stow.get(u.data.id);
+      if (target && u.plan.dish) {
+        u.plan.dish = target.location;
+        u.plan.rack = target.rack;
+      }
       if (u.plan.seat && (u.plan.seated || u.data.state === 'arriving' ||
         (u.data.timer < 1 && !u.data.toiletReached))) {
         const { fx, fz } = u.plan.seat;
@@ -574,6 +592,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
     const time = game.elapsed + fraction;
     hearth.draw(time);
+    drawWashers(fraction);
     // Compute paths first so every pair uses positions from the same frame.
     for (let i = 0; i < actors.length; i++) {
       const u = actors[i].userData, stride = sampleStride(u.track, fraction, u.stride);
@@ -599,6 +618,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     let moved = false;
     for (const seat of chairs) {
+      if (!seat.parent) continue;
       const data = seat.parent.userData;
       const inset = chairInset - (data.owner?.chairSlide || 0);
       if (seat.position.z !== inset || data.moved) {
@@ -633,7 +653,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     const meal = sandwiches.get(wareId);
     if (meal) placeSandwich(meal, wareProps.get(wareId), group);
   }
-  function syncSupplies(){
+  let rackPlaces, cleanPlaces;
+  const stow = new Map();
+  function syncSupplies(reset){
     const supplies=game?.supplies;
     if(!supplies){for(const id of stockProps.keys())removeProp(stockProps,id);for(const id of wareProps.keys())removeProp(wareProps,id);return;}
     const storageIds=new Set();
@@ -646,25 +668,35 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       removeProp(stockProps,data.id);const group=new THREE.Group();let index=0;
       for(const row of rows)for(let unit=0;unit<row.quantity;unit++){
         const crate=ingredientModel(row.ingredientId),fridge=data.type==='fridge',level=Math.floor(index/4);
-        crate.scale.setScalar(fridge?0.72:0.9);crate.position.set((index%4-1.5)*(fridge?0.17:0.22),fridge?0.265+level*0.46:0.225+level*(data.type==='shelf'?0.45:0.33),0);
+        crate.scale.setScalar(fridge?0.72:0.9);crate.position.set((index%4-1.5)*(fridge?0.17:0.22),fridge?0.265+level*0.46:0.225+level*(data.type==='shelf'?0.45:0.33),fridge?0.117:0.093);
         group.add(crate);index++;
       }
       group.userData={signature, supply:true};parent.add(group);stockProps.set(data.id,group);suppliesDirty=true;
     }
     for(const id of stockProps.keys())if(!storageIds.has(id))removeProp(stockProps,id);
-    const wareIds=new Set(),cleanIndices=new Map(),locationIndices=new Map(),rackIndices=new Map();
+    const open = new Set(game.objects.filter(item => item.type === 'counter').map(item => item.id));
+    for (const item of game.objects) if (item.parentId) open.delete(item.parentId);
+    cleanPlaces = cabinetSlots(supplies.ware, open);
+    rackPlaces = rackSlots(supplies.ware, reset ? undefined : rackPlaces);
+    const wareIds=new Set(),locationIndices=new Map();
     for(const unit of supplies.ware||[]){
       wareIds.add(unit.id);let parent=null,recipeId=null,position=new THREE.Vector3(),scale=1,tilt=0,portion=3;
-      const dirty=['dirty','carriedDirty','washing','rackDirty','rackWashing'].includes(unit.state);
+      const underSpray = unit.state === 'rackWashing' && findObject(unit.dishwasherId)?.washProgress < WASH_SECONDS / 2;
+      const dirty = underSpray || ['dirty','carriedDirty','washing','rackDirty'].includes(unit.state);
       if(unit.state==='clean'){
-        parent=objects.get(unit.storageId);const index=cleanIndices.get(unit.storageId)||0;cleanIndices.set(unit.storageId,index+1);position.set(-0.15,0.19+index*0.022,0);scale=0.7;
+        parent = objects.get(unit.storageId);
+        const slot = cleanPlaces.get(unit.id);
+        position.copy(slot);
+        scale = slot.scale;
       }else if(['carriedMeal','carriedDirty','carriedClean'].includes(unit.state)){
         parent=people.get(unit.staffId)?.userData.carried;scale=0.9;
         if(unit.state==='carriedMeal')recipeId=(game.orders||[]).find(order=>order.id===unit.orderId)?.recipeId||null;
       }else if(['rackDirty','rackWashing','rackClean'].includes(unit.state)){
-        parent=objects.get(unit.dishwasherId);const index=rackIndices.get(unit.dishwasherId)||0;rackIndices.set(unit.dishwasherId,index+1);
-        const upright=['plate','pan'].includes(unit.type);scale=unit.type==='pan'?0.5:upright?0.88:0.72;tilt=upright?Math.PI/2:0;
-        position.set(-0.24+index*0.12,upright?1.01:0.87,index%2?0.11:-0.08);
+        parent = objects.get(unit.dishwasherId);
+        const slot = rackPose(unit, rackPlaces.get(unit.id).index);
+        position.copy(slot);
+        tilt = slot.tilt;
+        scale = slot.scale;
       }else if(unit.state==='guest'){
         const guest=(game.guests||[]).find(actor=>actor.id===unit.guestId);parent=objects.get(guest?.tableId);
         const seat=objects.get(guest?.seatId)?.userData.data,table=parent?.userData.data,r=angle(table?.rotation);
@@ -675,7 +707,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
-        position.set(unit.state==='washing'?0:pass.x, type==='table'?0.845:type==='fryer'?1.22:pass.y,unit.state==='washing'?0.04:pass.z);position.y+=index*0.028;
+        if (unit.state === 'washing') position.set(-0.097, 0.924, 0.053);
+        else position.set(pass.x, type === 'table' ? 0.845 : type === 'fryer' ? 1.22 : pass.y, pass.z);
+        position.y+=index*0.028;
         // A finished plate stays at its original cover until a busser
         // lifts it. Re-use the seat on a freshly loaded departure too.
         if (unit.state === 'dirty' && type === 'table') {
@@ -691,9 +725,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         if (order) scale = 0.9;
       }
       if(!parent){removeProp(wareProps,unit.id);continue;}
-      const signature=JSON.stringify([unit.type,unit.state,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt,portion]);
+      const signature=JSON.stringify([unit.type,unit.state,dirty,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt,portion]);
       const previous=wareProps.get(unit.id);if(previous?.userData.signature===signature&&previous.parent===parent)continue;
-      removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId,remaining:portion/3});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
+      removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId,remaining:portion/3,pattern:parseInt(unit.id.split('-').at(-1),10) || 0});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
+      if (unit.type === 'pan' && unit.state === 'clean') group.rotation.y = -Math.PI / 2;
       if (unit.state === 'guest' && recipeId === 'burger') {
         const sandwich = group.getObjectByName('sandwich');
         if (sandwich) {
@@ -732,7 +767,20 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         occlusion.needsUpdate = true;
         batches.replace('furnishings', furnishings, skipContents);
       }
-      if (appliancesDirty) batches.replace('appliances', appliances, skipContents);
+      if (appliancesDirty) {
+        machines.length = 0;
+        const hoods = [], gauges = [];
+        for (const source of appliances) {
+          const hood = source.getObjectByName('dishwasher-hood');
+          const gauge = source.getObjectByName('dishwasher-progress');
+          machines.push({ source, hood, gauge });
+          hoods.push(hood); gauges.push(gauge);
+        }
+        const skipParts = node => skipContents(node) || node.name === 'dishwasher-hood' || node.name === 'dishwasher-progress';
+        batches.replace('appliances', appliances, skipParts);
+        syncHoods = batches.repeat('wash-hoods', [hoods]);
+        syncGauges = batches.repeat('wash-gauges', [gauges]);
+      }
       wallsDirty = furnishingsDirty = appliancesDirty = false;
     }
     if (suppliesDirty) {
@@ -1087,7 +1135,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if (layout || replaced) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
       } else if (view === 'hygiene') syncFloors();
-      syncDishwashers(); syncPeople(replaced); syncTableProps(); syncSupplies(); syncService(replaced);
+      syncPeople(replaced); syncTableProps(); syncSupplies(replaced); syncService(replaced);
       if (stepping) {
         // Run the pose through the same arrival and turn as a playing quarter
         // second. Draw only the endpoint. The simulation stays paused.

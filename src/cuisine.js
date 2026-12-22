@@ -173,7 +173,7 @@ function crumbs(m, y, count = 6) {
   }
 }
 
-function soiled(m, type) {
+function soiled(m, type, pattern) {
   const y = { plate: 12, bowl: 17, cup: 15, glass: 17, stemglass: 141, pan: 11 }[type];
   const drink = ['glass', 'stemglass', 'cup'].includes(type);
   if (drink) {
@@ -183,9 +183,12 @@ function soiled(m, type) {
     m.strand(arc(0, lip[1], 0, lip[0], -1.1, 0.58, 3.4, 7), 0xa75e42);
     if (type === 'cup') m.strand([[58, 87, 61, 0], [59, 101, 61, 5], [60, 129, 61, 6], [59, 134, 60, 3]], 0x86432b, 4, true);
   } else {
-    m.strand(arc(-8, y + 1, 4, 66, 0.08, 3.76, 5.5, 15), 0xa95729);
-    m.strand(arc(-8, y + 1, 4, 76, 1.04, 2.1, 2.8, 9), 0xd7873f);
-    m.oval(9, y + 0.5, -16, 53, 2, 17, 0xb4612f, 7, -0.4);
+    // Carry the same trail of sauce all the way from the cover to the wash.
+    const angle = pattern * 2.39996;
+    const sauce = [0xa95729, 0xbf4d1b, 0xb5803a, 0x953f1f][pattern % 4];
+    m.strand(arc(-8, y + 1, 4, 66, angle + 0.08, angle + 3.76 - pattern % 6 * 0.35, 5.5, 15), sauce);
+    m.strand(arc(-8, y + 1, 4, 76, angle + 1.04, angle + 2.1, 2.8, 9), 0xd7873f);
+    m.oval(9, y + 0.5, -16, 53, 2, 17, sauce, 7, angle - 0.4);
     crumbs(m, y, 12);
   }
 }
@@ -506,7 +509,7 @@ export function createCuisine({ addMesh, material }) {
     return group;
   }
 
-  function wareModel(type, { dirty = false, recipeId = null, remaining = 1 } = {}) {
+  function wareModel(type, { dirty = false, recipeId = null, remaining = 1, pattern = 0 } = {}) {
     const group = new THREE.Group(), m = new Sculpture();
     const stage = Math.ceil(Math.min(1, Math.max(0, remaining)) * 3);
     if (type === 'plate' || type === 'bowl') {
@@ -524,7 +527,7 @@ export function createCuisine({ addMesh, material }) {
       glass(m, crystal, type === 'stemglass');
       addMesh(group, crystal.geometry(), clear).castShadow = false;
     } else vessel(m, type);
-    if (dirty) soiled(m, type);
+    if (dirty) soiled(m, type, pattern);
     addMesh(group, m.geometry(), type === 'pan' ? metal : finish);
     return group;
   }

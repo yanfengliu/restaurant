@@ -58,6 +58,88 @@ export function plateBurger(parts, pan, plate, rotation, remaining, pose) {
   pose.lean = smooth(time, 0.525, 1.23);
 }
 
+// The game reserves cabinet capacity before a busser picks anything up.
+// Plan against those same identities, with clean units below returning ones.
+// Allow ten tall glasses without clipping the shelf above, and nest crockery
+// only with compatible crockery. +Z is the open front of the cabinet.
+export function cabinetSlots(units, clearTops = new Set()) {
+  const cabinets = new Map(), positions = new Map();
+  const nesting = { plate: [10, 0.019], bowl: [5, 0.037], pan: [4, 0.045] };
+  for (const unit of units) {
+    const id = unit.storageId || unit.returnStorageId;
+    if (!id) continue;
+    if (!cabinets.has(id)) cabinets.set(id, []);
+    cabinets.get(id).push(unit);
+  }
+  for (const [id, contents] of cabinets) {
+    let stack = 0;
+    for (const type of ['pan', 'plate', 'bowl', 'stemglass', 'cup', 'glass']) {
+      const items = contents.filter(item => item.type === type);
+      items.sort((a, b) => Number(a.state !== 'clean') - Number(b.state !== 'clean'));
+      const [max, rise] = nesting[type] || [1, 0];
+      let level = 0;
+      for (const ware of items) {
+        const x = [-0.275, 0.275, 0][stack % 3];
+        const y = Math.floor(stack / 3) % 2 ? 0.192 : 0.463;
+        const z = stack >= 6 ? -0.184 : type === 'pan' ? 0.086 : 0.156;
+        // Unoccupied counters double as a drying station. Keep the first
+        // stack of each dining size on the worktop, within the porter's reach.
+        const top = clearTops.has(id) && ['plate', 'bowl'].includes(type) && items.indexOf(ware) < max;
+        positions.set(ware.id, top
+          ? { x: type === 'plate' ? 0.214 : -0.214, y: 0.9 + 1.23 * rise * level, z: 0.104, scale: 0.9 }
+          : { x, y: y + rise * level, z, scale: 0.74 });
+        if (++level === max) { stack++; level = 0; }
+      }
+      if (level) stack++;
+    }
+  }
+  return positions;
+}
+
+// Keep the hood raised until the loading hand clears it, lower over the
+// slides, leave it closed for washing and lift before the cycle ends.
+export function hoodLift(cycle) {
+  const smooth = THREE.MathUtils.smoothstep;
+  return 0.505 * (1 - smooth(cycle, 0.09, 0.213) + smooth(cycle, 0.877, 1));
+}
+
+const upright = new Set(['plate', 'bowl', 'pan']);
+export function rackPose(unit, slot) {
+  const vertical = upright.has(unit.type);
+  const scale = unit.type === 'pan' ? 0.51 : vertical ? 0.88 : 0.72;
+  const radius = unit.type === 'pan' ? 0.089 : 0.154;
+  return {
+    x: -0.247 + 0.13 * slot, y: 0.871 + (vertical ? radius : 0),
+    z: slot % 2 ? 0.109 : 0.089,
+    tilt: vertical ? Math.PI / 2 : 0, scale,
+  };
+}
+
+// Preserve the spacing of loaded plates when someone takes one from the
+// middle. On load, reconstruct the order from the timestamps in the rack.
+export function rackSlots(ware, previous = new Map()) {
+  const output = new Map(), taken = new Map();
+  const rack = ware.filter(item => item.dishwasherId);
+  rack.sort((a, b) => a.rackSince - b.rackSince);
+  for (const item of rack) {
+    const id = item.dishwasherId;
+    if (!taken.has(id)) taken.set(id, new Set());
+    const old = previous.get(item.id);
+    if (old && old.machine === id && old.since === item.rackSince) {
+      taken.get(id).add(old.index);
+      output.set(item.id, old);
+    }
+  }
+  for (const item of rack) if (!output.has(item.id)) {
+    const machine = item.dishwasherId, used = taken.get(machine);
+    let index = 0;
+    while (used.has(index)) index++;
+    used.add(index);
+    output.set(item.id, { machine, since: item.rackSince, index });
+  }
+  return output;
+}
+
 export function kitchen({ material, painted, palette: p, box, softBox, cyl, craft }) {
   const { slab, post, hoop, turned, oval, cane } = craft;
   const chrome = material('#eff5f4', { metalness: 0.84, roughness: 0.19 });
@@ -298,5 +380,212 @@ export function kitchen({ material, painted, palette: p, box, softBox, cyl, craf
     }
   }
 
-  return { range, prep, board };
+  function counter(g, enamel = lacquer) {
+    cabinet(g, enamel, true);
+    slab(g, 0.99, 0.06, 0.921, 0.034, 0.008, linen, 0, 0.87, 0);
+    slab(g, 0.97, 0.012, 0.909, 0.036, 0.004, p.brass, 0, 0.839, 0);
+    for (const s of sides) {
+      post(g, [s * 0.431, 0.188, 0.396], [s * 0.431, 0.834, 0.396], 0.021, enamel);
+      box(g, 0.016, 0.555, 0.018, p.brass, s * 0.43, 0.472, 0.413);
+    }
+    box(g, 0.843, 0.552, 0.015, p.deep, 0, 0.468, -0.348);
+  }
+
+  function cooler(g, enamel = linen) {
+    const light = material('#e6f3e9', { emissive: '#c4f4ff', emissiveIntensity: 0.24 });
+    const glass = material('#bdede5', { transparent: true, opacity: 0.13, roughness: 0.12, depthWrite: false });
+    for (const x of [-0.349, 0.349]) for (const z of [-0.31, 0.31]) {
+      cyl(g, 0.052, 0.062, iron, x, 0.031, z, 14);
+    }
+    for (const [h, y] of [[0.172, 0.139], [0.195, 1.679]]) {
+      softBox(g, 0.926, h, 0.798, 0.048, enamel, 0, y, 0);
+    }
+    box(g, 0.886, 1.493, 0.042, enamel, 0, 0.904, -0.377);
+    for (const x of [-0.426, 0.426]) {
+      softBox(g, 0.076, 1.496, 0.798, 0.034, enamel, x, 0.894, 0);
+      for (const y of [0.29, 1.36]) {
+        box(g, 0.035, 0.174, 0.038, p.brass, x, y, 0.413);
+      }
+    }
+    box(g, 0.778, 1.354, 0.014, light, 0, 0.922, -0.35);
+    for (let i = 0; i < 11; i++) box(g, 0.013, 1.316, 0.018, linen, 0.069 * (i - 5), 0.915, -0.338);
+    for (const y of [0.265, 0.725, 1.185]) {
+      slab(g, 0.78, 0.019, 0.672, 0.021, 0.003, pressed, 0, y - 0.0095, 0.012);
+      box(g, 0.775, 0.03, 0.014, chrome, 0, y - 0.015, 0.354);
+      box(g, 0.751, 0.009, 0.014, light, 0, y - 0.021, 0.362);
+    }
+    // Rounded glazed door, two seals, hinge barrels and ventilation slots.
+    for (const x of [-0.382, 0.382]) {
+      box(g, 0.045, 1.39, 0.027, seal, x, 0.909, 0.398);
+      softBox(g, 0.049, 1.357, 0.053, 0.012, lacquer, x * 0.984, 0.909, 0.424);
+      box(g, 0.007, 1.289, 0.009, p.brass, x * 0.931, 0.909, 0.45);
+    }
+    for (const y of [0.258, 1.56]) {
+      box(g, 0.789, 0.066, 0.027, seal, 0, y, 0.398);
+      softBox(g, 0.796, 0.053, 0.054, 0.013, lacquer, 0, y, 0.424);
+    }
+    box(g, 0.737, 1.284, 0.014, glass, 0, 0.909, 0.407).castShadow = false;
+    handle(g, -0.354, 0.919, 0.447, 0.649, true, p.brass, 0.018);
+    for (const y of [0.318, 1.458]) cyl(g, 0.024, 0.125, chrome, 0.411, y, 0.433, 12);
+    for (let i = 0; i < 15; i++) {
+      const x = (i - 7) * 0.045;
+      box(g, 0.018, 0.082, 0.009, p.steelDark, x, 0.136, 0.4);
+      box(g, 0.012, 0.078, 0.009, seal, x, 0.136, 0.401);
+    }
+    softBox(g, 0.133, 0.056, 0.013, 0.005, iron, -0.278, 1.683, 0.403);
+    box(g, 0.049, 0.008, 0.008, light, -0.302, 1.683, 0.41);
+    cyl(g, 0.01, 0.009, p.sage, -0.239, 1.682, 0.41).rotation.x = halfPi;
+    for (const x of [-0.049, 0, 0.049]) {
+      const motif = oval(g, [0.012, 0.033, 0.006], p.brass, x * 0.46 + 0.26, 1.686 + (x === 0 ? 0.011 : 0), 0.401);
+      motif.rotation.z = x * -14;
+    }
+  }
+
+  function shelf(g, large, finish = lacquer) {
+    const levels = large ? 6 : 3, spacing = large ? 0.33 : 0.45;
+    const height = 0.225 + (levels - 1) * spacing;
+    for (const x of [-0.465, 0.465]) for (const z of [-0.266, 0.266]) {
+      cyl(g, 0.028, 0.023, seal, x, 0.0115, z);
+      cyl(g, 0.019, 0.063, chrome, x, 0.046, z);
+      cyl(g, 0.022, height + 0.19, finish, x, (height + 0.19) / 2 + 0.06, z, 10);
+      cyl(g, 0.023, 0.023, p.brass, x, height + 0.248, z, 10);
+    }
+    for (const s of sides) {
+      post(g, [s * 0.466, 0.176, -0.274], [-s * 0.466, height, -0.274], 0.012, finish, 0.012, 6);
+      post(g, [s * 0.464, height + 0.199, -0.265], [s * 0.464, height + 0.199, 0.263], 0.011, p.brass);
+    }
+    for (let i = 0; i < levels; i++) {
+      const y = 0.225 + i * spacing;
+      slab(g, 0.986, 0.045, 0.631, 0.036, 0.006, finish, 0, y - 0.034, 0, 3);
+      slab(g, 0.941, 0.024, 0.603, 0.024, 0.005, p.oak, 0, y - 0.012, 0, 2);
+      for (const z of [-0.306, 0.306]) {
+        box(g, 0.928, 0.011, 0.012, p.brass, 0, y - 0.019, z + Math.sign(z) * 0.009);
+      }
+      for (const x of [-0.464, 0.464]) {
+        post(g, [x, y + 0.073, -0.272], [x, y + 0.073, 0.265], 0.008, p.brass, 0.008, 6);
+      }
+      box(g, 0.164, 0.051, 0.012, p.brass, 0, y - 0.035, 0.323);
+      box(g, 0.136, 0.034, 0.006, linen, 0, y - 0.034, 0.33);
+      for (let j = 0; j <= i; j++) box(g, 0.004, 0.02, 0.003, p.trim, 0.013 * (j - i / 2), y - 0.034, 0.336);
+    }
+  }
+
+  function sink(g, enamel = lacquer) {
+    cabinet(g, enamel);
+    // A recessed left bowl and separate drainboard. The inner wall and
+    // bevel are visible from the aisle and from the overhead build view.
+    const x = -0.097, z = 0.053;
+    slab(g, 0.982, 0.044, 0.844, 0.034, 0.006, pressed, 0, 0.858, 0);
+    const basin = material('#658182', { roughness: 0.29, metalness: 0.63 });
+    slab(g, 0.602, 0.023, 0.558, 0.073, 0.008, basin, x, 0.888, z);
+    slab(g, 0.551, 0.009, 0.512, 0.077, 0.004, p.steelDark, x, 0.897, z);
+    for (const [w, d, px, pz] of [[0.098, 0.861, -0.434, 0], [0.292, 0.861, 0.337, 0],
+      [0.61, 0.131, x, 0.366], [0.61, 0.235, x, -0.315]]) {
+      slab(g, w, 0.077, d, 0.025, 0.006, pressed, px, 0.913, pz);
+    }
+    for (let i = 0; i < 6; i++) {
+      const px = 0.244 + i * 0.039;
+      box(g, 0.014, 0.008, 0.537, p.steelDark, px, 0.955, z);
+      box(g, 0.005, 0.008, 0.527, chrome, px + 0.006, 0.956, z);
+    }
+    cyl(g, 0.059, 0.003, chrome, x, 0.903, z, 20);
+    cyl(g, 0.044, 0.004, iron, x, 0.905, z, 20);
+    for (const dx of [-0.026, -0.009, 0.009, 0.026]) box(g, 0.006, 0.003, 0.08, chrome, x + dx, 0.908, z);
+    softBox(g, 0.944, 0.175, 0.046, 0.009, pressed, 0, 1.009, -0.409);
+    cyl(g, 0.041, 0.023, p.brass, x, 0.962, -0.288, 16);
+    cyl(g, 0.032, 0.113, chrome, x, 1.025, -0.288, 16);
+    cane(g, [[x, 1.071, -0.288], [x, 1.29, -0.288], [x, 1.396, -0.21],
+      [x, 1.385, -0.054], [x, 1.313, 0.027], [x, 1.255, 0.027]], 0.016, chrome, 23, 10);
+    cyl(g, 0.024, 0.066, p.brass, x, 1.238, 0.027, 16);
+    cyl(g, 0.022, 0.008, seal, x, 1.203, 0.027, 12);
+    for (const side of sides) {
+      const pivot = x + side * 0.141;
+      cyl(g, 0.031, 0.047, chrome, pivot, 0.975, -0.294, 14);
+      post(g, [pivot, 1.004, -0.293], [pivot + side * 0.083, 1.012, -0.284], 0.0095, p.brass, 0.014);
+      cyl(g, 0.016, 0.007, side < 0 ? p.red : cobalt, pivot, 1.014, -0.293, 12);
+    }
+    cyl(g, 0.054, 0.176, p.sage, 0.333, 1.04, -0.265, 16, 0.042);
+    cyl(g, 0.043, 0.045, linen, 0.333, 1.035, -0.265);
+    cyl(g, 0.02, 0.05, seal, 0.333, 1.138, -0.265);
+    box(g, 0.021, 0.013, 0.09, seal, 0.333, 1.167, -0.226);
+    slab(g, 0.334, 0.306, 0.537, 0.04, 0.01, p.deep, 0, 0.5, -0.166);
+  }
+
+  function bin(g, enamel = lacquer) {
+    turned(g, [[0.001, 0], [0.24, 0], [0.256, 0.023], [0.256, 0.091],
+      [0.281, 0.659], [0.289, 0.701], [0.266, 0.704], [0.241, 0.592],
+      [0.206, 0.586], [0.002, 0.586]], enamel, 0, 0, 0, 24);
+    cyl(g, 0.244, 0.01, seal, 0, 0.605, 0, 24);
+    hoop(g, 0.267, 0.027, iron, 0, 0.692, 0);
+    hoop(g, 0.282, 0.009, chrome, 0, 0.665, 0);
+    hoop(g, 0.251, 0.013, iron, 0, 0.054, 0);
+    slab(g, 0.149, 0.026, 0.127, 0.023, 0.006, chrome, 0, 0.039, 0.274);
+    box(g, 0.18, 0.129, 0.049, iron, 0, 0.69, -0.271);
+    post(g, [-0.093, 0.725, -0.259], [0.093, 0.725, -0.259], 0.035, chrome);
+    const lid = new THREE.Group();
+    lid.position.set(0, 0.726, -0.259);
+    lid.rotation.x = -0.277;
+    g.add(lid);
+    cyl(lid, 0.293, 0.027, chrome, 0, 0, 0.259, 28, 0.289);
+    cyl(lid, 0.275, 0.023, enamel, 0, 0.021, 0.259, 28, 0.247);
+    hoop(lid, 0.25, 0.007, p.brass, 0, 0.029, 0.259);
+  }
+
+  function washer(g) {
+    legs(g, 0.339, 0.273);
+    slab(g, 0.87, 0.605, 0.743, 0.029, 0.011, pressed, 0, 0.428, 0);
+    softBox(g, 0.817, 0.548, 0.047, 0.022, iron, 0, 0.433, 0.363);
+    softBox(g, 0.8, 0.532, 0.043, 0.013, pressed, 0, 0.433, 0.377);
+    for (const x of [-0.337, 0.337]) for (const y of [0.218, 0.639]) {
+      cyl(g, 0.01, 0.006, chrome, x, y, 0.401, 8).rotation.x = halfPi;
+    }
+    for (let i = -4; i <= 4; i++) {
+      box(g, 0.014, 0.095, 0.009, iron, i * 0.037, 0.343, 0.403);
+      box(g, 0.01, 0.088, 0.011, p.steelDark, i * 0.037 - 0.003, 0.344, 0.405);
+    }
+    slab(g, 0.919, 0.104, 0.844, 0.026, 0.008, lacquer, 0, 0.763, 0);
+    slab(g, 0.948, 0.038, 0.858, 0.026, 0.008, chrome, 0, 0.83, 0);
+    for (const x of [-0.42, 0.42]) {
+      post(g, [x, 0.148, -0.373], [x, 1.806, -0.373], 0.027, chrome);
+      cyl(g, 0.034, 0.08, iron, x, 1.745, -0.373);
+    }
+    post(g, [-0.442, 1.766, -0.374], [0.442, 1.766, -0.374], 0.025, chrome);
+    softBox(g, 0.873, 0.082, 0.018, 0.007, seal, 0, 0.763, 0.426);
+    for (const [i, color] of [p.red, p.leafLight].entries()) {
+      cyl(g, 0.022, 0.011, chrome, -0.376 + i * 0.059, 0.761, 0.436, 14).rotation.x = halfPi;
+      cyl(g, 0.017, 0.008, color, -0.376 + i * 0.059, 0.761, 0.444, 14).rotation.x = halfPi;
+    }
+    dial(g, 0.368, 0.761, 0.433, 0.027, 0.6);
+    box(g, 0.591, 0.026, 0.006, p.steelDark, 0, 0.761, 0.438);
+    const progress = box(g, 1, 0.019, 0.006, material('#95ebdd', { emissive: '#18978f' }), 0, 0.761, 0.443);
+    progress.name = 'dishwasher-progress';
+    progress.scale.x = 0.001;
+    progress.castShadow = false;
+    const rack = material('#4b8cac', { roughness: 0.51 });
+    for (const s of sides) {
+      box(g, 0.029, 0.091, 0.593, rack, s * 0.346, 0.904, 0);
+      box(g, 0.708, 0.091, 0.025, rack, 0, 0.904, s * 0.287);
+      box(g, 0.717, 0.012, 0.035, cobalt, 0, 0.946, s * 0.287);
+    }
+    for (let i = -3; i <= 3; i++) box(g, 0.677, 0.021, 0.026, rack, 0, 0.86, i * 0.078);
+    for (let i = 0; i < 6; i++) {
+      const x = -0.331 + 0.133 * i;
+      box(g, 0.022, 0.027, 0.566, cobalt, x, 0.863, 0);
+      for (const z of [-0.164, 0, 0.164]) cyl(g, 0.012, 0.128, rack, x, 0.925, z, 8, 0.009);
+    }
+    const hood = new THREE.Group(); g.add(hood);
+    hood.name = 'dishwasher-hood';
+    hood.position.y = hoodLift(0);
+    slab(hood, 0.847, 0.076, 0.746, 0.047, 0.011, pressed, 0, 1.237, 0);
+    slab(hood, 0.734, 0.016, 0.612, 0.03, 0.004, p.steelDark, 0, 1.276, 0);
+    for (const s of sides) {
+      softBox(hood, 0.041, 0.381, 0.69, 0.01, pressed, s * 0.395, 1.049, 0);
+      softBox(hood, 0.809, 0.374, 0.052, 0.019, pressed, 0, 1.044, s * 0.342);
+      box(hood, 0.765, 0.026, 0.016, iron, 0, 0.887, s * 0.367);
+      box(hood, 0.768, 0.019, 0.012, p.brass, 0, 0.916, s * 0.371);
+    }
+    handle(hood, 0, 1.068, 0.365, 0.789, false, chrome, 0.022);
+  }
+
+  return { range, prep, board, shelf, cooler, counter, sink, bin, washer };
 }

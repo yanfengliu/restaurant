@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { workshop } from '../src/workshop.js';
-import { kitchen, panPlacement, pass, plateBurger } from '../src/kitchen.js';
+import { cabinetSlots, hoodLift, kitchen, panPlacement, pass, plateBurger, rackPose, rackSlots } from '../src/kitchen.js';
 import { createCuisine } from '../src/cuisine.js';
-import { createCharacter, updateCharacter } from '../src/characters.js';
+import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
+import { createGame, tick, WASH_SECONDS } from '../src/engine.js';
+import { choreograph, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { createUtensils } from '../src/serviceProps.js';
 
 function fixture(t) {
@@ -100,4 +102,132 @@ test('the blade supports the patty, the free palm closes the bun and the final g
     }
   }
   assert.equal(index, all.count);
+});
+
+test('cabinet loads clear the sides, the worktop and one another, including reservations', t => {
+  const { cuisine } = fixture(t);
+  const kinds = ['plate', 'bowl', 'cup', 'glass', 'stemglass', 'pan'];
+  const dimensions = Object.fromEntries(kinds.map(kind => {
+    const model = cuisine.wareModel(kind);
+    model.scale.setScalar(0.74);
+    if (kind === 'pan') model.rotation.y = -Math.PI / 2;
+    return [kind, new THREE.Box3().setFromObject(model)];
+  }));
+  for (const kind of [...kinds, 'mixed']) {
+    const contents = Array.from({ length: 10 }, (_, i) => ({
+      type: kind === 'mixed' ? kinds[i % kinds.length] : kind, id: 'ware-' + i,
+      ...(i === 0 ? { state: 'carriedClean', returnStorageId: 'cabinet' } : { state: 'clean', storageId: 'cabinet' }),
+    }));
+    const slots = cabinetSlots(contents);
+    const used = [];
+    assert.equal(slots.size, 10);
+    for (const unit of contents) {
+      const pos = slots.get(unit.id), b = dimensions[unit.type].clone().translate(pos);
+      assert.ok(b.min.x > -0.42 && b.max.x < 0.42);
+      assert.ok(b.min.z > -0.338 && b.max.z < 0.366);
+      assert.ok(b.max.y < (pos.y >= 0.463 ? 0.73 : 0.432));
+      for (const { type, prior, bounds } of used) {
+        if (type === unit.type && prior.x === pos.x && prior.z === pos.z) {
+          assert.ok(Math.abs(prior.y - pos.y) >= 0.018, 'nested clearance');
+        } else assert.ok(!b.intersectsBox(bounds), 'separate stacks');
+      }
+      used.push({ type: unit.type, prior: pos, bounds: b });
+    }
+  }
+});
+
+test('rack positions follow load order and keep their clearance when a porter takes a dish', t => {
+  const { cuisine } = fixture(t);
+  const units = ['plate', 'bowl', 'plate', 'bowl', 'bowl'].map((type, i) =>
+    ({ type, dishwasherId: 5, id: i + 1, rackSince: 12 - i }));
+  const previous = rackSlots(units);
+  const boxes = [];
+  for (const unit of units) {
+    const slot = previous.get(unit.id);
+    assert.equal(slot.index, 5 - unit.id);
+    const p = rackPose(unit, slot.index);
+    const model = cuisine.wareModel(unit.type);
+    model.position.copy(p);
+    model.rotation.z = p.tilt;
+    model.scale.setScalar(p.scale);
+    const b = new THREE.Box3().setFromObject(model);
+    assert.ok(b.min.x > -0.332 && b.max.x < 0.332, 'clear hood sides');
+    assert.ok(b.min.y > 0.866 && b.max.y < 1.195, 'stand on rack and clear lid');
+    assert.ok(b.min.z > -0.275 && b.max.z < 0.275);
+    assert.ok(boxes.every(box => !box.intersectsBox(b)), 'leave a gap to the next dish');
+    boxes.push(b);
+  }
+  const remain = units.filter(row => row.id !== 3);
+  const next = rackSlots(remain, previous);
+  for (const unit of remain) assert.deepEqual(next.get(unit.id), previous.get(unit.id));
+  const newcomer = { type: 'plate', dishwasherId: 5, id: 6, rackSince: 28 };
+  assert.equal(rackSlots([...remain, newcomer], next).get(6).index, 2);
+});
+
+test('a cabinet with an appliance reserves the worktop and a bare counter can take drying dishes', () => {
+  const units = ['plate', 'bowl'].map((type, id) => ({ type, id, state: 'carriedClean', returnStorageId: 'a' }));
+  const open = cabinetSlots(units, new Set(['a'])), covered = cabinetSlots(units);
+  for (const { id } of units) {
+    assert.equal(open.get(id).y, 0.9);
+    assert.ok(covered.get(id).y < 0.7);
+  }
+  assert.ok(Math.abs(open.get(0).x - open.get(1).x) > 0.32);
+});
+
+test('the last plate settles upright under the hood and the porter withdraws before it shuts', t => {
+  const game = createGame(), { line, cuisine } = fixture(t);
+  for (const seconds of [60, 60, 9]) tick(game, seconds);
+  const porter = game.staff.find(s => s.task === 'machine-load');
+  const machine = game.objects.find(o => o.id === porter.dishwasherId);
+  const origin = new THREE.Vector3(machine.x + 0.5, 0, machine.z + 0.5);
+  const ware = game.supplies.ware.find(unit => unit.id === porter.wareId);
+  const slot = rackPose(ware, 4), target = new THREE.Vector3().copy(slot).add(origin);
+  const washer = new THREE.Group(), actor = createCharacter(porter, true);
+  line.washer(washer);
+  const hood = washer.getObjectByName('dishwasher-hood');
+  const u = actor.userData, dt = 1 / 60;
+  t.after(() => u.disposeCharacter());
+  const held = cuisine.wareModel(ware.type, { dirty: true });
+  held.scale.setScalar(0.9);
+  u.carried.add(held);
+  u.stride = {};
+  actor.rotation.y = Math.PI;
+  const skin = u.mesh.geometry.attributes.position;
+  let last, end;
+  for (let i = 0; i <= 108; i++) {
+    if (i) tick(game, dt);
+    const clock = game.elapsed + game.accumulator;
+    const cycle = machine.washProgress == null ? 0 : (machine.washProgress + game.accumulator) / WASH_SECONDS;
+    hood.position.y = hoodLift(cycle);
+    const bounds = new THREE.Box3().setFromObject(hood, true).translate(origin);
+    if (last !== game.elapsed) {
+      last = game.elapsed;
+      u.track = sampleRoute(u.track, porter, last);
+      u.plan = servicePlan(game, porter, id => game.objects.find(o => o.id === id), () => null);
+      if (u.plan.dish && porter.task === 'machine-load') {
+        u.plan.dish = target;
+        u.plan.rack = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slot.tilt);
+      }
+      if (porter.task !== 'machine-load') u.carried.clear();
+    }
+    sampleStride(u.track, game.accumulator, u.stride);
+    const plan = choreograph(u, actor.rotation.y, clock, game.accumulator, dt, i === 0);
+    const move = updateCharacterPlacement(actor, { ...plan, y: 0, dt, interpolated: true, reset: i === 0 });
+    updateCharacter(actor, { ...move, moving: move.moving && plan.moving, service: plan.service, dt, support: () => 0 });
+    if (u.carried.children.length) {
+      end = u.carried.getWorldPosition(new THREE.Vector3());
+      const dish = new THREE.Box3().setFromObject(held, true);
+      assert.ok(!dish.intersectsBox(bounds), 'dish clears hood at ' + clock + ', gap ' + (bounds.min.y - dish.max.y));
+    }
+    const p = new THREE.Vector3();
+    for (let j = 0; j < skin.count; j++) {
+      u.mesh.applyBoneTransform(j, p.fromBufferAttribute(skin, j)).applyMatrix4(u.mesh.matrixWorld);
+      if (bounds.containsPoint(p)) assert.fail('porter touches hood at ' + clock);
+    }
+  }
+  assert.ok(end.distanceTo(target) < 0.01, 'under 1 cm at the change of owner');
+  assert.equal(ware.state, 'rackWashing');
+  assert.equal(hood.position.y, 0);
+  assert.equal(hoodLift(1), hoodLift(0));
+  assert.ok(hoodLift(1) >= 0.5);
 });

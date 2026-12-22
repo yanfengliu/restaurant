@@ -319,10 +319,14 @@ function serviceArms(group, heading, forward, distance, service) {
   if (contact) {
     m.contact = contact.clone();
     m.touch = service.touch;
+    m.rack = service.rack;
   }
   const touch = m.touch || 0;
   const strength = Math.max(m.carry, smooth(touch, 0, 0.66));
   m.rim = smooth(touch, 0.29, 0.91);
+  m.tilt = m.rack ? smooth(touch, 0.05, 0.85) : 0;
+  m.holdRise = m.rim * (rimRise + m.tilt * 0.075);
+  m.holdReach = m.rim * (rimDistance - m.tilt * 0.042);
   if (strength > 0.001) {
     const palm = new THREE.Vector3(0.34, 1.06, 0.35);
     if (service) {
@@ -337,10 +341,13 @@ function serviceArms(group, heading, forward, distance, service) {
       palm.lerp(m.contact, m.touch);
       // Near a work surface, let the fingertips support the rolled lip
       // instead of trapping the palm between the crockery and the table.
-      palm.y += Math.sin(Math.PI * m.touch) * 0.072 + m.rim * rimRise;
-      palm.z -= m.rim * rimDistance;
+      palm.y += Math.sin(Math.PI * m.touch) * (m.rack ? 0.133 : 0.072) + m.holdRise;
+      palm.z -= m.holdReach;
     }
-    reach(group, 'R', strength, palm, up, forward);
+    // Roll about the forearm at a continuous rate as the plate turns up.
+    const roll = 2.735 * m.tilt;
+    const normal = m.tilt ? up.clone().multiplyScalar(Math.cos(roll)).addScaledVector(left, Math.sin(roll)) : up;
+    reach(group, 'R', strength, palm, normal, forward);
   }
 }
 
@@ -457,7 +464,8 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     motion.release = 0;
   } else {
     motion.release = (motion.release || 0) + dt;
-    motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, carrying ? 0.283 : 0.345));
+    const withdraw = carrying ? 0.283 : motion.rack ? 0.51 : 0.345;
+    motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, withdraw));
   }
   if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
   const turning = smooth(Math.abs(motion.angularSpeed || 0), 1.7, 6.5);
@@ -483,15 +491,18 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     ? smooth(bitePhase, 0.06, 0.19) - smooth(bitePhase, 0.815, 0.958) : 0;
   const act = service ? 1 : 0;
   const reachForward = Math.max(motion.touch || 0, service?.touch || 0);
+  // A high-sided washer requires a shorter step and an upright chest. A
+  // full tabletop bow would put the head inside the raised steel hood.
+  const rackReach = (service?.handoff ? service.rack : motion.rack) ? reachForward : 0;
   const balancing = act * motion.carry * (1 - reachForward);
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
-  bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
-  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.035 * balancing;
+  bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward - 0.056 * rackReach + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
+  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward - 0.089 * rackReach + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
@@ -590,10 +601,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     // Pickup pronation is continuous. Ware stays level and directly above the
     // moving palm rather than inheriting its temporary wrist angle.
     const palm = u.palms.R.clone().applyMatrix4(bones.handR.matrixWorld);
-    palm.addScaledVector(up, 0.026 - motion.rim * rimRise)
-      .addScaledVector(forward, motion.rim * rimDistance);
+    palm.addScaledVector(up, 0.026 - motion.holdRise)
+      .addScaledVector(forward, motion.holdReach);
     u.carried.position.copy(bones.handR.worldToLocal(palm));
-    u.carried.quaternion.copy(worldOrientation(bones.handR).invert().multiply(heading));
+    const orientation = motion.tilt ? heading.clone().slerp(motion.rack, motion.tilt) : heading;
+    u.carried.quaternion.copy(worldOrientation(bones.handR).invert().multiply(orientation));
   }
   u.indicator.position.y = worldPoint(bones.head).y - group.position.y + 0.43;
   motion.initialized = true; motion.context = context;

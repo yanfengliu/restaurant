@@ -6,7 +6,7 @@ import { runSteps } from './simu/steps.ts';
 const STEP = 0.25;
 const DAY_SECONDS = 15;
 const MONTH_SECONDS = 450;
-const WASH_SECONDS = 4;
+export const WASH_SECONDS = 4;
 const RACK_STATES = ['rackDirty', 'rackWashing', 'rackClean'];
 const PRIORITIES = ['normal', 'high', 'off', 'low'];
 const accessCache = new WeakMap();

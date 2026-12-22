@@ -47,3 +47,10 @@ A pasta-only service could put all four bowls into a five-dish rack. Without a c
 A 960-second pasta-only run improved from 4 to 38 paid meals. The standard and nine-worker starters matched the preceding engine at every opening step through 25.50 seconds and at 15-second intervals through 960 seconds. The normal menu can also run out of a scheduled ingredient when other batches fill its storage. The inventory now identifies the missing item and recommends space or a batch change. Delivery quantities and catalog order remain the player's responsibility.
 
 The recovery tests in tests/logistics.test.js restore an open rack through a fifth compatible prepaid bowl, carry a prior menu ticket across a menu change and make room for tomatoes. Ordering a plate leaves the pasta shortage visible. Forecasts assume that queued tableware can be delivered. Mixed partial racks in different rooms can still need attention.
+
+
+## 2026-12-22 — High clearances at the dish return
+
+The ordinary serving pose put Jordan's head into the raised machine at 53.47 and 129.70 seconds in the opening service. A shorter step cleared the head, but a rotating plate still brushed the hood by 6 mm and the stroke started before the arm was clear.
+
+The rack now receives the plate near its front edge. The porter remains more upright and holds the rim during the turn. The hood rises 505 mm and waits for the forearm. The regression in tests/kitchen.test.js compares the skinned vertices and dish envelope against the moving hood at 60 Hz during the last load. It also checks that the plate settles within a centimetre of the assigned slot. Other machine orientations, approach paths and dish sizes can still have tighter clearances.
