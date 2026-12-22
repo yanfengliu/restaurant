@@ -7,6 +7,7 @@ import { traffic } from './traffic.js';
 import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
+import { roomLight } from './roomLight.js';
 import { workshop } from './workshop.js';
 import { forkName, moveFork } from './cutlery.js';
 import { diningRoom } from './dining.js';
@@ -55,7 +56,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   let width = 1, height = 1, disposed = false, needsRender = true, game = null, tool = null, rotation = 0;
   let hover = null, ghost = null, ghostType = null, floorSignature = '', landSignature = '';
   let hoveredId = null;
-  const batches = staticGeometry(scene);
+  const lights = roomLight(lightProfile);
+  const batches = staticGeometry(scene, lights.layer);
   let furnishingsDirty = true, wallsDirty = true, suppliesDirty = true, appliancesDirty = true;
   const materials = new Map(), geometries = new Set(), textures = new Set(), characters = new Set();
   const modelBaseHeights = new Map();
@@ -409,6 +411,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     group.position.set(data.x + 0.5, personHeight(data, group), data.z + 0.5);
     utensils(group, staff);
     group.userData.stride = {};
+    lights.bind(group.userData.mesh.material);
     peopleLayer.add(group);
     return group;
   }
@@ -706,6 +709,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       const previous=wareProps.get(unit.id);if(previous?.userData.signature===signature&&previous.parent===parent)continue;
       removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId,remaining:portion/3,pattern:parseInt(unit.id.split('-').at(-1),10) || 0});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
       if (unit.type === 'pan' && unit.state === 'clean') group.rotation.y = -Math.PI / 2;
+      for (const part of group.children) lights.bind(part.material);
       if (unit.state === 'guest' && recipeId === 'burger') {
         const sandwich = group.getObjectByName('sandwich');
         if (sandwich) {
@@ -744,6 +748,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         chairs.length = 0;
         for (const items of upholstery.values()) chairs.push(...items);
         syncChairs = batches.repeat('seating', upholstery);
+        lights.bake(objects.values());
         contactField(occlusion.image, game.objects, objects);
         occlusion.needsUpdate = true;
         forks.length = 0;
@@ -1160,7 +1165,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();rinse.dispose();contacts.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

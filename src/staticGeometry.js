@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // Keep individually selectable source models off the render tree. Bake their
 // world transforms only on edits. Independent layers keep a plate changing
 // hands from rebuilding the whole kitchen or uploading the street again.
-export function staticGeometry(scene) {
+export function staticGeometry(scene, onLayer) {
   const layers = new Map(), surfaces = new Map();
 
   function surface(material) {
@@ -60,6 +60,7 @@ export function staticGeometry(scene) {
 
   function install(name, layer) {
     layer.name = name;
+    onLayer?.(name, layer);
     clear(name);
     layers.set(name, layer);
     scene.add(layer);

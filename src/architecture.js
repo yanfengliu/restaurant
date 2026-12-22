@@ -156,6 +156,7 @@ export function architecture({ material, painted, palette: p, box, cyl, addMesh,
   }
 
   function sconce(parent) {
+    parent.name = 'wall-light';
     const brass = p.brass;
     const plate = cyl(parent, 0.107, 0.025, teal, 0, 1.87, 0.104, 20);
     plate.rotation.x = rightAngle;
