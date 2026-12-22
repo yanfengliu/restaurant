@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from './finishes.js';
 import { neighborhood } from './neighborhood.js';
 import { avenue } from './avenue.js';
+import { contactLight } from './contactLight.js';
 import { traffic } from './traffic.js';
 import { receiving } from './receiving.js';
 import { serviceCamera } from './serviceCamera.js';
@@ -54,6 +55,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   container.appendChild(renderer.domElement);
 
   const desk = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
+  const indirect = contactLight(renderer);
   const director = serviceCamera(callbacks.onServiceView);
   let camera = desk;
   const home = { azimuth: -0.601, pitch: 0.528, zoom: 2.05, height: 1.14 };
@@ -1235,6 +1237,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         updateCamera(); refreshGeometry();
       }
     }
+    indirect?.begin(camera);
     if (!warmed) {
       // Submit the full set of programs together. Even the currently
       // invisible tools will be needed as soon as the staff start work.
@@ -1243,6 +1246,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     blocks.update(camera);
     renderer.render(scene, camera);
+    indirect?.finish();
   }
 
   return {
@@ -1295,7 +1299,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       return pixel;
     },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();indirect?.dispose();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();
