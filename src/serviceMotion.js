@@ -399,7 +399,8 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const resting = !s.moving || pace < 0.06;
   const seated = plan.seated && resting;
   const progress = data.timer + fraction;
-  const action = resting ? plan.action : '';
+  // A server can raise the pad during the final step toward the table.
+  let action = resting || plan.action === 'write' ? plan.action : '';
   const conversation = plan.exchange && exchange(plan.exchange.timer + fraction, Boolean(data.role));
   const sink = plan.look?.type === 'sink' && Boolean(plan.dish);
   const washing = action === 'wash' && plan.dish;
@@ -456,6 +457,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     const distance = Math.hypot(a.x - s.x, a.z - s.z);
     const turn = angleGap(a.yaw, direction);
     const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
+    if (data.task === 'taking-order' && distance < 0.64) action = 'write';
     yaw = direction + turn * (1 - smooth(distance, 0.005, lookAhead));
     gaze = clamp(turn, -0.43, 0.43) * (1 - smooth(distance, 0, lookAhead + 0.63));
   } else if (s.moving && next) {

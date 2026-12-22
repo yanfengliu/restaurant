@@ -57,7 +57,7 @@ export function gripFingers(geometry, side) {
   assert.equal(fingers.length, 4);
   const base = rows => [...rows[0]].reduce((sum, i) => sum + position.getX(i), 0) / rows[0].size;
   const distance = rows => Math.abs(base(rows) - base(thumb));
-  const index = fingers.sort((a, b) => distance(a) - distance(b))[0];
+  const [index, middle] = fingers.sort((a, b) => distance(a) - distance(b));
   const vertices = rows => new Set(rows.flatMap(row => [...row]));
-  return { thumb: vertices(thumb), index: vertices(index) };
+  return { thumb: vertices(thumb), index: vertices(index), middle: vertices(middle) };
 }

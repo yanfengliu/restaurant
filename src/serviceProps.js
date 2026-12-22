@@ -9,7 +9,7 @@ import { startSteam, vapour } from './vapour.js';
 import { searPatty } from './patty.js';
 import { RECIPES } from './catalog.js';
 
-export const padAngle = -0.27, pencilAngle = -1.02;
+export const padAngle = -0.27, pencilAngle = -0.54;
 export const paperHeight = 0.0455;
 
 // All offsets are metres from the palm. Local +Z points away from the actor.

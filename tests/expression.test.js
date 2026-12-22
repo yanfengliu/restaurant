@@ -71,10 +71,19 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
   const [pad, pencil] = u.tools.filter(tool => tool.name === 'write');
   const graphite = pencil.children.find(part => part.position.y < -0.09);
   const tip = new THREE.Vector3(0, -graphite.geometry.parameters.height / 2, 0);
-  const { thumb, index } = gripFingers(u.mesh.geometry, 'R');
+  const { thumb, index, middle } = gripFingers(u.mesh.geometry, 'R');
+  const { skinIndex } = u.mesh.geometry.attributes;
+  const arms = { L: [], R: [] };
+  for (let i = 0; i < skinIndex.count; i++) {
+    const name = u.skeleton.bones[skinIndex.getX(i)].name;
+    if (/^(hand|forearm)[LR]$/.test(name)) arms[name.at(-1)].push(i);
+  }
+  const [back, paper, clasp] = pad.children.slice(0, 3).map(part =>
+    new THREE.Box3().setFromBufferAttribute(part.geometry.attributes.position).translate(part.position));
   const p = new THREE.Vector3();
-  let last, contacts = 0, lifted = false, pinched = false;
-  for (let i = 0; i < 338; i++) {
+  const over = box => p.x >= box.min.x && p.x <= box.max.x && p.z >= box.min.z && p.z <= box.max.z;
+  let last, prior, contacts = 0, lifted = false, pinched = false;
+  for (let i = 0; i < 414; i++) {
     if (i) tick(game, dt);
     if (last !== game.elapsed) {
       last = game.elapsed;
@@ -86,9 +95,28 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     const step = choreograph(u, waiter.rotation.y, time, game.accumulator, dt, i === 0);
     const move = updateCharacterPlacement(waiter, { ...step, y: 0, dt, interpolated: true, reset: i === 0 });
     updateCharacter(waiter, { ...move, moving: step.moving && move.moving, service: step.service, dt });
+    if (time < 8.25) continue;
+    waiter.updateMatrixWorld(true);
+    const palm = waiter.worldToLocal(u.palms.R.clone().applyMatrix4(u.bones.handR.matrixWorld));
+    if (prior) assert.ok(prior.distanceTo(palm) < 0.025, 'continuous reach and release at ' + time);
+    prior = palm;
+    if (pad.visible) {
+      const toPad = pad.matrixWorld.clone().invert().multiply(u.mesh.matrixWorld);
+      let support = Infinity;
+      for (const j of arms.L) {
+        u.mesh.getVertexPosition(j, p).applyMatrix4(toPad);
+        if (over(back)) support = Math.min(support, back.min.y - p.y);
+      }
+      assert.ok(support >= -0.0001, 'supporting fingers clear the underside');
+      if (pad.scale.y === 1) assert.ok(support < 0.001, 'the pad rests on the hand');
+      for (const j of arms.R) {
+        u.mesh.getVertexPosition(j, p).applyMatrix4(toPad);
+        if (over(back)) assert.ok(p.y >= (over(clasp) ? clasp : over(paper) ? paper : back).max.y,
+          'the writing hand stays above the pad at ' + time);
+      }
+    }
     if (time < 8.95 || time > 9.6) continue;
     assert.ok(pad.visible && pencil.visible);
-    waiter.updateMatrixWorld(true);
     pad.worldToLocal(graphite.localToWorld(p.copy(tip)));
     assert.ok(Math.abs(p.x) < 0.075 && Math.abs(p.z) < 0.09);
     assert.ok(p.y >= paperHeight - 0.0005);
@@ -100,14 +128,24 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     if (pinched || time <= 9) continue;
     // Measure skinned, morphed fingertips in the shaft's own coordinates.
     const shaft = pencil.children[0];
-    const gap = [Infinity, Infinity];
-    for (const j of [...thumb, ...index]) {
-      shaft.worldToLocal(u.mesh.localToWorld(u.mesh.getVertexPosition(j, p)));
-      if (Math.abs(p.y) > shaft.geometry.parameters.height / 2) continue;
-      const digit = thumb.has(j) ? 0 : 1;
-      gap[digit] = Math.min(gap[digit], Math.hypot(p.x, p.z));
+    const { radiusBottom: radius, height } = shaft.geometry.parameters;
+    const toPen = shaft.matrixWorld.clone().invert().multiply(u.mesh.matrixWorld);
+    const posed = new Map(arms.R.map(j => [j, u.mesh.getVertexPosition(j, new THREE.Vector3()).applyMatrix4(toPen)]));
+    for (const digit of [thumb, index, middle]) {
+      let distance = Infinity;
+      for (const j of digit) {
+        const { x, y, z } = posed.get(j);
+        if (Math.abs(y) <= height / 2) distance = Math.min(distance, Math.hypot(x, z));
+      }
+      assert.ok(Math.abs(distance - radius) < 0.001);
     }
-    for (const distance of gap) assert.ok(Math.abs(distance - shaft.geometry.parameters.radiusBottom) < 0.002);
+    // Fingertips can touch while a wide triangle farther up the palm crosses the shaft.
+    const core = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(1.2 * radius, height, 1.2 * radius));
+    const tri = new THREE.Triangle(), faces = u.mesh.geometry.index;
+    for (let j = 0; j < faces.count; j += 3) {
+      const a = posed.get(faces.getX(j)), b = posed.get(faces.getX(j + 1)), c = posed.get(faces.getX(j + 2));
+      if (a && b && c) assert.ok(!core.intersectsTriangle(tri.set(a, b, c)), 'pencil clears the palm');
+    }
     pinched = true;
   }
   assert.ok(contacts > 50 && lifted && pinched);

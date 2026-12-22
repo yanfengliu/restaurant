@@ -210,10 +210,19 @@ function groundCharacter(group, support) {
 
 // Solve contacts in the actor's frame, then put the wrists back under the
 // skinned armature. The same palm anchors drive utensils and actual tableware.
-const nib = new THREE.Vector3(-0.012, -0.093, 0).applyAxisAngle(front, pencilAngle);
-// The 6 mm barrel touches the posed thumb, index and middle finger.
-const pinch = new THREE.Vector3(-0.0345, 0.0086, 0.03);
 const padRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), padAngle);
+// Both offsets are in the solved hand pose. The pencil scales around the
+// three fingertips and the pad around the contact under the backing.
+const pencilRotation = new THREE.Quaternion().setFromAxisAngle(front, pencilAngle);
+const nib = new THREE.Vector3(-0.012, -0.093, 0).applyQuaternion(pencilRotation);
+const pinch = new THREE.Vector3(-0.031, 0.0328, 0.0436);
+const barrel = new THREE.Vector3(-0.012, -0.033, 0).applyQuaternion(pencilRotation);
+const padOffset = new THREE.Vector3(0, 0.0104, 0.065).applyQuaternion(padRotation);
+const padBase = new THREE.Vector3(0, 0.02, -0.024).applyQuaternion(padRotation);
+const padNormal = new THREE.Vector3(-0.149, 0.961, -0.234), padDirection = new THREE.Vector3(0, 0.237, 0.972);
+const penNormal = new THREE.Vector3(-0.899, -0.419, 0.124), penDirection = new THREE.Vector3(-0.008, 0.3, 0.954);
+const padFrame = palmOrientation('L', padDirection, padNormal).invert();
+const penFrame = palmOrientation('R', penDirection, penNormal).invert();
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
 const rimDistance = 0.157, rimRise = 0.054;
@@ -439,19 +448,30 @@ function serviceArms(group, heading, forward, distance, service) {
       reach(group, 'R', weight, toolHand, left, forward);
     }
     if (active === 'write') {
-      const pad = new THREE.Vector3(-0.093, 1.135 + wave * 0.005, 0.332);
-      reach(group, 'L', weight, pad, up, forward);
-      const anchor = group.worldToLocal(u.palms.L.clone().applyMatrix4(u.bones.handL.matrixWorld));
+      // Aim both hands at the same page, even before the supporting wrist arrives.
+      const anchor = new THREE.Vector3(-0.08, 1.147 + wave * 0.005, 0.43);
+      const amount = smooth(weight, 0, 0.955);
+      m.elbows = 0.2;
+      reach(group, 'L', smooth(weight, 0.22, 0.955), anchor.clone().sub(padOffset),
+        padNormal.clone().applyQuaternion(heading), padDirection.clone().applyQuaternion(heading));
       // Two short strokes. Raise the lead while crossing to the next line.
-      const t = action === 'write' ? progress : 1.5;
-      const first = smooth(t, 0.586, 0.929), second = smooth(t, 1.074, 1.363);
+      const t = m.writeTime;
+      const first = smooth(t, 0.68, 0.929), second = smooth(t, 1.074, 1.363);
       const across = smooth(t, 0.945, 1.066);
-      const jump = 1 - smooth(t, 0.486, 0.583) + Math.sin(Math.PI * across) + smooth(t, 1.365, 1.49);
+      const jump = 1 - smooth(t, 0.6, 0.674) + Math.sin(Math.PI * across) + smooth(t, 1.365, 1.49);
       const px = -0.036 + 0.092 * (first - across) + 0.068 * second;
       const pz = 0.022 - 0.043 * across + 0.007 * Math.sin(66 * t);
-      const target = new THREE.Vector3(px, paperHeight + 0.022 * jump, pz).applyQuaternion(padRotation).add(anchor);
-      m.writing = { first, second, target };
-      reach(group, 'R', smooth(weight, 0.04, 0.79), target.clone().sub(nib).sub(pinch), left, forward);
+      // The graphite has a flat tip. Its lower edge meets the page first.
+      const target = new THREE.Vector3(px, paperHeight + 0.00033 + 0.022 * jump, pz).applyQuaternion(padRotation).add(anchor);
+      m.writing = { first, second };
+      reach(group, 'R', amount, target.sub(nib).sub(pinch),
+        penNormal.clone().applyQuaternion(heading), penDirection.clone().applyQuaternion(heading));
+      // Swing out around the waist as the writing hand crosses the body.
+      if (amount < 1) {
+        const axis = new THREE.Vector3(-1, 0, 1).applyQuaternion(heading).normalize();
+        const arc = new THREE.Quaternion().setFromAxisAngle(axis, 0.52 * Math.sin(Math.PI * amount));
+        setWorldOrientation(u.bones.upperArmR, worldOrientation(u.bones.upperArmR).premultiply(arc));
+      }
     }
     if (active === 'clean') {
       reach(group, 'L', weight, new THREE.Vector3(-0.16, 1.005, 0.52 - 0.025 * wave), down, forward);
@@ -581,14 +601,17 @@ function animateTools(group) {
     group.worldToLocal(tool.position);
     tool.scale.setScalar(smooth(m.actionWeight, 0.08, 0.55));
     if (tool.name === 'write' && m.writing) {
-      const { first, second, target } = m.writing;
+      const { first, second } = m.writing;
+      const size = smooth(m.actionWeight, 0.7, 0.97);
+      tool.visible = size > 0.0001;
+      tool.scale.setScalar(size);
+      // Carry both props with the wrists through the reach and release.
+      const frame = group.quaternion.clone().invert().multiply(worldOrientation(bone)).multiply(side === 'R' ? penFrame : padFrame);
+      tool.quaternion.copy(frame).multiply(side === 'R' ? pencilRotation : padRotation);
       if (side === 'R') {
-        const size = smooth(m.actionWeight, 0.74, 0.94);
-        tool.visible = size > 0;
-        tool.position.copy(target).addScaledVector(nib, -1);
-        tool.position.y += 0.031 * (1 - size);
-        tool.scale.setScalar(size);
+        tool.position.add(pinch.clone().addScaledVector(barrel, 1 - size).applyQuaternion(frame));
       } else {
+        tool.position.add(padOffset.clone().addScaledVector(padBase, 1 - size).applyQuaternion(frame));
         for (const line of tool.userData.lines) {
           const t = line.userData.row ? second : first;
           const width = (line.userData.row ? 0.068 : 0.092) * t;
@@ -718,6 +741,20 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     motion.workBlend = initial ? Number(Boolean(ready))
       : clamp((motion.workBlend || 0) + (ready ? 2.48 : -2.86) * dt, 0, 1);
     motion.actionWeight = smooth(motion.workBlend, 0, 1);
+  } else if (motion.gesture === 'write') {
+    // Ease into the reach and let an interrupted reach reverse smoothly.
+    const rate = motion.writeRate || 0, step = 26 * dt;
+    motion.writeRate = clamp(active ? 1.53 : -1.7, rate - step, rate + step);
+    motion.actionWeight = initial ? Number(Boolean(active))
+      : clamp((motion.actionWeight || 0) + motion.writeRate * dt, 0, 1);
+    if (!motion.actionWeight || motion.actionWeight === 1) motion.writeRate = 0;
+    if (active) {
+      // A server already at the table may have missed the approach. Wait
+      // for pencil contact before making a mark, then catch up to the exchange.
+      const time = service.progress ?? 0;
+      const catchUp = initial ? time : (motion.writeTime || 0) + 1.75 * dt;
+      motion.writeTime = Math.min(time, motion.actionWeight < 0.97 ? 0.68 : catchUp);
+    }
   } else {
     motion.workBlend = 0;
     motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
@@ -904,7 +941,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const w = motion.actionWeight, hold = motion.gesture;
   const relaxed = service && !motion.carry && !motion.touch ? 0.145 * (1 - w) : 0;
   let gripL = relaxed, gripR = relaxed;
-  if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
+  if (hold === 'write') {
+    const take = smooth(w, 0, 0.7);
+    gripL = THREE.MathUtils.lerp(relaxed, 0.037, take);
+    gripR = THREE.MathUtils.lerp(relaxed, 0.921, take);
+  }
   if (motion.fork) gripR = 0.96 * motion.fork.grip;
   if (motion.curl) gripR = motion.curl;
   if (hold === 'prep') gripR = w * 0.85;
