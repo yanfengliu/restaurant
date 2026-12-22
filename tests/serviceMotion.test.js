@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Group, Vector3 } from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
-import { choreograph, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
+import { choreograph, mealCycle, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { createGame, tick, dispatch, serialize, deserialize } from '../src/engine.js';
 
 test('route samples use fixed endpoints, preserve corners, and reconcile loads and edits', () => {
@@ -124,4 +124,35 @@ test('single step advances one service beat only while paused and retains the fr
     assert.deepEqual({ ...game, speed: 1 }, normal);
   }
   assert.equal(game.guests[0].state, 'eating');
+});
+
+test('a diner holds the sandwich with both palms and returns it to the same plate between bites', () => {
+  const game = createGame();
+  tick(game, 23);
+  const guest = game.guests[0], diner = createCharacter(guest, false), u = diner.userData;
+  const plan = servicePlan(game, guest, id => game.objects.find(o => o.id === id));
+  assert.equal(plan.action, 'sandwich');
+  assert.equal(plan.meal.portion, 3);
+  const plate = new Vector3(0, 0.925, 0.73);
+  const portions = new Set();
+  try {
+    for (let progress = 0; progress < guest.mealTime; progress += 1 / 60) {
+      const meal = mealCycle({ timer: progress, mealTime: guest.mealTime });
+      portions.add(meal.portion);
+      updateCharacter(diner, { dt: 1 / 60, snap: !progress, seated: true, tableDistance: 1,
+        service: { clock: 23 + progress, progress, meal, action: 'sandwich' } });
+      const { bite, sandwich } = u.motion;
+      if (bite === 0) assert.ok(sandwich.distanceTo(plate) < 1e-6);
+      if (bite > 0.99) {
+        assert.ok(sandwich.y > 1.15 && sandwich.z < 0.54, 'lift toward face');
+        for (const side of ['L', 'R']) {
+          const palm = u.palms[side].clone().applyMatrix4(u.bones['hand' + side].matrixWorld);
+          const offset = palm.sub(sandwich);
+          assert.ok(Math.abs(offset.y) < 0.025 && Math.abs(offset.z) < 0.01);
+          assert.ok((side === 'L' ? -1 : 1) * offset.x > 0.06 && Math.abs(offset.x) < 0.105);
+        }
+      }
+    }
+    assert.deepEqual([...portions], [3, 2, 1]);
+  } finally { u.disposeCharacter(); }
 });

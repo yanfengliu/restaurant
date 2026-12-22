@@ -185,7 +185,7 @@ function groundCharacter(group, support) {
 // skinned armature. The same palm anchors drive utensils and actual tableware.
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
-const mouthInHead = new THREE.Vector3(0, 1.545, 0.116).applyMatrix4(rest[names.head].world.clone().invert());
+const mouthInHead = new THREE.Vector3(0, 1.537, 0.116).applyMatrix4(rest[names.head].world.clone().invert());
 const smooth = THREE.MathUtils.smoothstep;
 
 function reach(group, side, weight, point, normal, direction) {
@@ -209,6 +209,7 @@ function serviceArms(group, heading, forward, distance, service) {
   const right = crossBody.clone().applyQuaternion(heading);
   const left = right.clone().negate();
   m.bite = 0;
+  m.sandwich = null;
   if (m.seated > 0.001) {
     const edge = Math.max(0.35, distance - 0.43);
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
@@ -218,9 +219,29 @@ function serviceArms(group, heading, forward, distance, service) {
       const restTime = Math.sin(2.3 * clock + u.seed);
       palmLeft.set(-0.19 - 0.016 * restTime, 0.869, edge + 0.018);
       palmRight.set(0.20, 0.87 + 0.007 * (1 + wave), edge + 0.018 * restTime);
+      const interval = service.meal?.interval || 3.65;
+      const phase = (progress % interval) / interval;
+      if (active === 'sandwich' && service.meal) {
+        const { portion } = service.meal;
+        const grip = (smooth(phase, 0.055, 0.20) - smooth(phase, 0.82, 0.97)) * weight;
+        const lift = (smooth(phase, 0.207, 0.45) - smooth(phase, 0.56, 0.81)) * weight;
+        const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
+        group.worldToLocal(mouth);
+        const width = portion === 1 ? 0.065 : 0.096;
+        const end = mouth.add(new THREE.Vector3(0, -0.042, portion === 3 ? 0.078 : portion === 2 ? 0.064 : 0.049));
+        const center = new THREE.Vector3(0, 0.925, distance - 0.27).lerp(end, lift);
+        center.y += 0.041 * Math.sin(lift * Math.PI);
+        const grasp = center.clone();
+        grasp.y -= 0.016;
+        grasp.z -= 0.038 * (1 - lift);
+        palmLeft.lerp(grasp.clone().addScaledVector(crossBody, -width), grip);
+        palmRight.lerp(grasp.addScaledVector(crossBody, width), grip);
+        angle = grip;
+        m.bite = lift;
+        m.sandwich = center;
+      }
       if (active === 'eat') {
         // Pause at the plate, lift to the face, then chew before the next bite.
-        const phase = (progress % 3.65) / 3.65;
         const lift = (smooth(phase, 0.18, 0.44) - smooth(phase, 0.57, 0.85)) * weight;
         const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
         group.worldToLocal(mouth);
@@ -236,7 +257,8 @@ function serviceArms(group, heading, forward, distance, service) {
         angle = weight;
       }
     }
-    reach(group, 'L', m.seated, palmLeft, down.clone().lerp(right, active === 'menu' ? angle : 0).normalize(), forward);
+    const twoHands = active === 'menu' || active === 'sandwich';
+    reach(group, 'L', m.seated, palmLeft, down.clone().lerp(right, twoHands ? angle : 0).normalize(), forward);
     reach(group, 'R', m.seated, palmRight, down.clone().lerp(left, angle).normalize(), forward);
   }
   if (m.seated < 0.01 && weight > 0.001) {
@@ -378,7 +400,11 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const phase = motion.cycle * Math.PI * 2, stride = motion.walk * (1 - motion.seated);
   const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
   const working = ['cook', 'prep', 'clean', 'wash'].includes(motion.gesture) ? motion.actionWeight : 0;
-  const lift = motion.bite || 0;
+  const dining = service?.meal;
+  const bitePhase = dining ? (service.progress % dining.interval) / dining.interval : 0;
+  const lift = smooth(bitePhase, 0.2, 0.447) - smooth(bitePhase, 0.56, 0.823);
+  const reachMeal = motion.gesture === 'sandwich'
+    ? smooth(bitePhase, 0.06, 0.19) - smooth(bitePhase, 0.815, 0.958) : 0;
   const act = service ? 1 : 0;
   const reachForward = Math.max(motion.touch || 0, service?.touch || 0);
   u.body.position.set(0, 0, 0);
@@ -388,14 +414,14 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   bones.root.position.z += 0.05 * motion.seated + 0.05 * working + 0.137 * reachForward;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.09 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
     const glance = (service.gaze || 0) + restLook * (working ? 0.07 : 0.29);
     turn(bones.neck, clamp(glance, -0.64, 0.64), up);
     turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
-      0.15 * lift + 0.04 * Math.sin(clock * 2.7 + u.seed) + (motion.gesture === 'write' ? 0.24 * motion.actionWeight : 0));
+      0.078 * lift + 0.04 * Math.sin(clock * 2.7 + u.seed) + (motion.gesture === 'write' ? 0.24 * motion.actionWeight : 0));
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
     u.mesh.morphTargetInfluences[0] = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
   }

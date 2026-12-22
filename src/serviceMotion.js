@@ -59,6 +59,17 @@ export function placeSetting(seat, table, out = new Vector3()) {
   return out.set(0.27 * (seat.x - table.x), 0.845, 0.27 * (seat.z - table.z));
 }
 
+// Quantise only the visual portions, at plate contact between bites. The
+// actual tableware and the guest's meal timer stay in the engine ledger.
+export function mealCycle(guest) {
+  const duration = Math.max(1, guest.mealTime || 15);
+  const cycles = Math.max(1, Math.round(duration / 3.65));
+  const interval = duration / cycles;
+  const completed = Math.min(cycles, Math.floor(guest.timer / interval));
+  const portion = Math.ceil(3 * (cycles - completed) / cycles);
+  return { interval, portion };
+}
+
 export function servicePlan(game, actor, findObject, findWare) {
   const plan = { action: '', seated: false, tableDistance: 1 };
   const atRest = !actor.path.length && !actor.blocked;
@@ -71,7 +82,11 @@ export function servicePlan(game, actor, findObject, findWare) {
     plan.seated = true;
     plan.look = table;
     plan.tableDistance = Math.hypot(table.x - actor.x, table.z - actor.z);
-    plan.action = actor.state === 'waiting' ? 'menu' : actor.state === 'eating' ? 'eat' : '';
+    if (actor.state === 'waiting') plan.action = 'menu';
+    if (actor.state === 'eating') {
+      plan.action = actor.mealRecipeId === 'burger' ? 'sandwich' : 'eat';
+      plan.meal = mealCycle(actor);
+    }
     plan.waiter = game.staff.find(s => s.guestId === actor.id && !s.path.length && !s.blocked);
     return plan;
   }
@@ -186,6 +201,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff },
+    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal },
   };
 }

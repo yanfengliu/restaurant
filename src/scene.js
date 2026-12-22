@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils } from './serviceProps.js';
-import { sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting } from './serviceMotion.js';
+import { sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -127,49 +128,7 @@ export function createScene(container, callbacks = {}) {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  function ingredientModel(id){
-    const g=new THREE.Group();
-    box(g,0.21,0.025,0.28,palette.lightwood,0,0.015,0);
-    for(const z of [-0.14,0.14])box(g,0.23,0.09,0.025,palette.wood,0,0.065,z);
-    for(const x of [-0.11,0.11])box(g,0.025,0.09,0.28,palette.wood,x,0.065,0);
-    if(['flour','rice'].includes(id)){
-      box(g,0.13,0.16,0.17,material(id==='flour'?'#eee2bf':'#ddc89a'),0,0.11,0);
-      box(g,0.065,0.075,0.008,material(id==='flour'?'#a9624f':'#7d8c63'),0,0.12,0.09);
-    }else if(id==='coffee'){
-      cyl(g,0.065,0.13,material('#6b5144'),0,0.1,0,10);cyl(g,0.069,0.025,palette.black,0,0.18,0,10);box(g,0.075,0.07,0.01,palette.cream,0,0.11,0.062);
-    }else if(['steak','chicken'].includes(id)){
-      const meat=box(g,0.14,0.055,0.17,material(id==='steak'?'#b75454':'#ddc2a3'),0,0.09,0);meat.rotation.y=0.2;
-      box(g,0.025,0.005,0.12,palette.cream,-0.025,0.12,0);
-    }else for(let i=0;i<3;i++){
-      const x=(i%2?0.045:-0.04),z=(i-1)*0.07,y=0.09+(i===2?0.025:0);
-      if(id==='mushroom'){cyl(g,0.015,0.065,palette.cream,x,y,z,6);const cap=sphere(g,0.05,material('#d8c7a5'),x,y+0.04,z,1);cap.scale.y=0.55;}
-      else{
-        const color=id==='potato'?'#d5ad62':id==='tomato'?'#c45543':'#65834b';
-        const fruit=sphere(g,0.046,material(color),x,y,z,1);fruit.scale.set(id==='potato'?1.15:1,id==='avocado'?1.4:0.9,0.85);
-        if(id==='tomato')box(g,0.035,0.008,0.025,palette.leaf,x,y+0.044,z);
-      }
-    }
-    return g;
-  }
-  function wareModel(type,{dirty=false,recipeId=null}={}){
-    const g=new THREE.Group();
-    if(type==='plate'){cyl(g,0.18,0.026,palette.white,0,0.015,0,20);cyl(g,0.145,0.008,palette.cream,0,0.032,0,20);}
-    else if(type==='bowl'){cyl(g,0.11,0.12,palette.white,0,0.06,0,16,0.19);cyl(g,0.16,0.01,palette.cream,0,0.123,0,16);}
-    else if(type==='pan'){cyl(g,0.18,0.055,palette.steelDark,0,0.03,0,16);box(g,0.21,0.035,0.055,palette.black,0.24,0.05,0);}
-    else if(type==='stemglass'){cyl(g,0.072,0.015,palette.glass,0,0.01,0,12);cyl(g,0.013,0.15,palette.glass,0,0.09,0,8);cyl(g,0.065,0.13,palette.glass,0,0.22,0,12,0.085);}
-    else if(type==='cup'){cyl(g,0.075,0.13,palette.white,0,0.07,0,12,0.095);const handle=addMesh(g,new THREE.TorusGeometry(0.052,0.012,5,12),palette.white,0.1,0.08,0);handle.rotation.y=Math.PI/2;}
-    else cyl(g,0.067,0.19,palette.glass,0,0.1,0,12,0.08);
-    const foodY=type==='bowl'?0.14:0.055;
-    if(recipeId==='burger'){
-      cyl(g,0.09,0.035,material('#d1a25e'),0,foodY,0,12);cyl(g,0.092,0.035,material('#795239'),0,foodY+0.03,0,12);cyl(g,0.1,0.025,palette.leaf,0,foodY+0.052,0,10);const bun=sphere(g,0.105,material('#dea755'),0,foodY+0.07,0,1);bun.scale.y=0.45;
-    }else if(recipeId==='fries')for(let i=0;i<7;i++){const fry=box(g,0.027,0.035,0.15,material('#e2b64e'),(i%3-1)*0.045,foodY+0.01+(i%2)*0.03,(i%2-0.5)*0.04);fry.rotation.y=(i%3-1)*0.3;}
-    else if(recipeId){
-      const color=recipeId==='salad'?'#7f9b50':recipeId==='steak'?'#88513e':recipeId==='pasta'?'#d6ae59':recipeId==='risotto'?'#d9c995':'#d8bb91';
-      for(let i=0;i<6;i++){const food=sphere(g,0.05,material(color),Math.cos(i*2.4)*0.07,foodY+(i%2)*0.025,Math.sin(i*2.4)*0.07,1);food.scale.y=0.55;}
-      sphere(g,0.028,palette.red,0.06,foodY+0.03,0.02);
-    }else if(dirty)for(let i=0;i<3;i++){const stain=sphere(g,0.03,material('#a28658'),Math.cos(i*2.1)*0.07,foodY-0.009,Math.sin(i*2.1)*0.07);stain.scale.y=0.12;}
-    return g;
-  }
+  const { ingredientModel, wareModel } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -620,6 +579,7 @@ export function createScene(container, callbacks = {}) {
       });
       u.resetPlacement = false;
       updateCharacter(group, { dt, ...placement, moving, seated, tableDistance, paused, support: groundAt, service });
+      if (!u.isStaff && u.data.wareId) serveBite(group);
       u.indicator.visible = Boolean(u.data.blocked || u.data.exitBlocked);
       if (u.indicator.visible) {
         u.indicator.quaternion.copy(group.quaternion).invert().multiply(camera.quaternion);
@@ -632,7 +592,33 @@ export function createScene(container, callbacks = {}) {
     for(const [id,entry] of tableProps) if(!dining.has(id)||!objects.has(id)) { clearChildren(entry); propsLayer.remove(entry); tableProps.delete(id); }
     for(const id of dining) if(!tableProps.has(id)&&objects.has(id)) { const o=objects.get(id), g=new THREE.Group(); plate(g,0.18,0.95,0.13); g.position.copy(o.position); propsLayer.add(g); tableProps.set(id,g); }
   }
-  function removeProp(map,id){const group=map.get(id);if(group){suppliesDirty=true;group.parent?.remove(group);clearChildren(group);map.delete(id);}}
+  const sandwiches = new Map();
+  function removeProp(map, id) {
+    const group = map.get(id);
+    if (!group) return;
+    // Put the lifted part back with the plate before releasing its geometry.
+    if (map === wareProps && sandwiches.has(id)) {
+      group.add(sandwiches.get(id));
+      sandwiches.delete(id);
+    }
+    suppliesDirty = true;
+    group.parent?.remove(group);
+    clearChildren(group);
+    map.delete(id);
+  }
+  function serveBite(group) {
+    const { data, motion } = group.userData;
+    const meal = sandwiches.get(data.wareId);
+    if (!meal || !motion.sandwich) return;
+    // Preserve one mesh through the lift. Rotation is relative to the guest
+    // and the cut edge of the bun faces the mouth, even on a rotated table.
+    meal.quaternion.copy(group.quaternion).multiply(facingDiner);
+    meal.position.copy(meal.geometry.boundingBox.getCenter(foodCenter))
+      .multiplyScalar(-meal.scale.x).applyQuaternion(meal.quaternion)
+      .add(group.localToWorld(foodPosition.copy(motion.sandwich)));
+  }
+  const foodCenter = new THREE.Vector3(), foodPosition = new THREE.Vector3();
+  const facingDiner = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.PI);
   function syncSupplies(){
     const supplies=game?.supplies;
     if(!supplies){for(const id of stockProps.keys())removeProp(stockProps,id);for(const id of wareProps.keys())removeProp(wareProps,id);return;}
@@ -654,7 +640,7 @@ export function createScene(container, callbacks = {}) {
     for(const id of stockProps.keys())if(!storageIds.has(id))removeProp(stockProps,id);
     const wareIds=new Set(),cleanIndices=new Map(),locationIndices=new Map(),rackIndices=new Map();
     for(const unit of supplies.ware||[]){
-      wareIds.add(unit.id);let parent=null,recipeId=null,position=new THREE.Vector3(),scale=1,tilt=0;
+      wareIds.add(unit.id);let parent=null,recipeId=null,position=new THREE.Vector3(),scale=1,tilt=0,portion=3;
       const dirty=['dirty','carriedDirty','washing','rackDirty','rackWashing'].includes(unit.state);
       if(unit.state==='clean'){
         parent=objects.get(unit.storageId);const index=cleanIndices.get(unit.storageId)||0;cleanIndices.set(unit.storageId,index+1);position.set(-0.15,0.19+index*0.022,0);scale=0.7;
@@ -669,7 +655,8 @@ export function createScene(container, callbacks = {}) {
         const guest=(game.guests||[]).find(actor=>actor.id===unit.guestId);parent=objects.get(guest?.tableId);
         const seat=objects.get(guest?.seatId)?.userData.data,table=parent?.userData.data,r=angle(table?.rotation);
         if (seat && table) placeSetting(seat, table, position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -r);
-        scale = 0.9; recipeId = guest?.recipeId || guest?.mealRecipeId || null;
+        scale = 0.9; recipeId = guest?.mealRecipeId || guest?.recipeId || null;
+        if (guest) portion = mealCycle(guest).portion;
       }else{
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
@@ -679,9 +666,18 @@ export function createScene(container, callbacks = {}) {
         if (order) scale = 0.9;
       }
       if(!parent){removeProp(wareProps,unit.id);continue;}
-      const signature=JSON.stringify([unit.type,unit.state,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt]);
+      const signature=JSON.stringify([unit.type,unit.state,unit.storageId,unit.orderId,unit.staffId,unit.guestId,unit.locationId,unit.sinkId,unit.dishwasherId,recipeId,position.toArray(),scale,tilt,portion]);
       const previous=wareProps.get(unit.id);if(previous?.userData.signature===signature&&previous.parent===parent)continue;
-      removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
+      removeProp(wareProps,unit.id);const group=wareModel(unit.type,{dirty,recipeId,remaining:portion/3});group.position.copy(position);group.scale.setScalar(scale);group.rotation.z=tilt;
+      if (unit.state === 'guest' && recipeId === 'burger') {
+        const sandwich = group.getObjectByName('sandwich');
+        if (sandwich) {
+          sandwich.geometry.computeBoundingBox();
+          sandwich.scale.setScalar(scale);
+          propsLayer.add(sandwich);
+          sandwiches.set(unit.id, sandwich);
+        }
+      }
       if(unit.state==='washing')for(let i=0;i<3;i++)sphere(group,0.035,palette.white,(i-1)*0.06,0.08,0.02);
       group.userData={signature, supply:true};parent.add(group);wareProps.set(unit.id,group);suppliesDirty=true;
     }
@@ -1082,7 +1078,7 @@ export function createScene(container, callbacks = {}) {
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();
       hoverOutline.geometry.dispose();hoverOutline.material.dispose();thumbnailTarget?.dispose();thumbnailCache.clear();renderer.dispose();renderer.forceContextLoss();canvas.remove();
-      objects.clear();people.clear();floorMeshes.clear();tableProps.clear();stockProps.clear();wareProps.clear();
+      objects.clear();people.clear();floorMeshes.clear();tableProps.clear();stockProps.clear();wareProps.clear();sandwiches.clear();
     },
   };
 }

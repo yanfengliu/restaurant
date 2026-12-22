@@ -1,0 +1,531 @@
+import * as THREE from 'three';
+
+const { cos, sin, PI } = Math;
+const TAU = PI * 2;
+const ivory = 0xfff4da, glaze = 0x246557, ochre = 0xcf873a;
+const shades = new Map();
+
+// Work in millimetres. Paint the highlights, seams and toasted edges directly
+// into indexed surfaces. Only glass and a sandwich need a second draw.
+class Sculpture {
+  positions = [];
+  colors = [];
+  indices = [];
+
+  point(x, y, z, tint) {
+    if (!shades.has(tint)) shades.set(tint, new THREE.Color(tint));
+    const { r, g, b } = shades.get(tint);
+    this.colors.push(r, g, b);
+    return this.positions.push(x / 1000, y / 1000, z / 1000) / 3 - 1;
+  }
+
+  join(lower, upper, closed = true) {
+    const edges = Math.max(lower.length, upper.length) - (closed ? 0 : 1);
+    for (let i = 0; i < edges; i++) {
+      const a = lower[i % lower.length], b = lower[(i + 1) % lower.length];
+      const c = upper[i % upper.length], d = upper[(i + 1) % upper.length];
+      if (a !== b) this.indices.push(a, b, c);
+      if (c !== d) this.indices.push(b, d, c);
+    }
+  }
+
+  // Revolve a [radius, height, tint] profile from underside to centre.
+  // A partial turn has a flat cut face at either end for partly eaten food.
+  turn(profile, sides, map, portion = 1, filling) {
+    const count = Math.ceil(sides * portion);
+    let last;
+    const cuts = [[], []];
+    for (let j = 0; j < profile.length; j++) {
+      const [radius, height, color] = profile[j];
+      const ring = [];
+      for (let i = 0; i < (radius ? count + Number(portion < 1) : 1); i++) {
+        const a = TAU * portion * i / count;
+        const x = cos(a) * radius, z = -sin(a) * radius;
+        const point = map ? map(x, height, z, a, j) : [x, height, z];
+        ring.push(this.point(...point, color));
+        if (portion < 1) {
+          if (!i) cuts[0].push([...point, filling ?? color]);
+          if (!radius || i === count) cuts[1].unshift([...point, filling ?? color]);
+        }
+      }
+      if (last) this.join(last, ring, portion === 1);
+      last = ring;
+    }
+    if (portion < 1) for (const cut of cuts) {
+      const face = cut.map(p => this.point(...p));
+      for (let i = 2; i < face.length; i++) this.indices.push(face[0], face[i - 1], face[i]);
+    }
+  }
+
+  oval(x, y, z, rx, ry, rz, color, sides = 6, yaw = 0, tilt = 0) {
+    const shape = sides > 6 ? [[0, -1], [0.85, -0.58], [1, 0], [0.8, 0.6], [0, 1]] : [[0, -1], [1, 0], [0, 1]];
+    this.turn(shape.map(([r, h]) => [r, h, color]), sides, (u, v, w) =>
+      [x + u * rx * cos(yaw) + w * rz * sin(yaw), y + v * ry + u * tilt, z + w * rz * cos(yaw) - u * rx * sin(yaw)]);
+  }
+
+  block(x, y, z, w, h, d, side, top = side, yaw = 0, incline = 0) {
+    const corners = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
+    const face = (dy, color) => corners.map(([sx, sz]) => {
+      const u = sx * w / 2, v = sz * d / 2;
+      return this.point(x + u * cos(yaw) + v * sin(yaw), y + dy + sx * incline, z + v * cos(yaw) - u * sin(yaw), color);
+    });
+    const bottom = face(-h / 2, side), lid = face(h / 2, top);
+    this.join(bottom, face(h / 2, side));
+    this.indices.push(bottom[0], bottom[2], bottom[1], bottom[0], bottom[3], bottom[2],
+      lid[0], lid[1], lid[2], lid[0], lid[2], lid[3]);
+  }
+
+  // Sweep pasta, handles, stems and garnish along a polyline. Use the width
+  // on each sample to taper either end without another mesh.
+  strand(path, color, sides = 4, upright = false) {
+    const axis = upright ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const dir = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
+    let last;
+    for (let i = 0; i < path.length; i++) {
+      const [x, y, z, radius] = path[i];
+      dir.fromArray(path[i + 1] || path[i]).sub(right.fromArray(path[i - 1] || path[i])).normalize();
+      right.crossVectors(axis, dir).normalize();
+      up.crossVectors(dir, right);
+      const ring = [];
+      for (let k = 0; k < (radius ? sides : 1); k++) {
+        const a = (k + 0.5) * TAU / sides, u = cos(a) * radius, v = sin(a) * radius;
+        ring.push(this.point(x + right.x * u + up.x * v, y + right.y * u + up.y * v, z + right.z * u + up.z * v, color));
+      }
+      if (last) this.join(last, ring);
+      last = ring;
+    }
+  }
+
+  geometry() {
+    const result = new THREE.BufferGeometry();
+    result.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    result.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    result.setIndex(this.indices);
+    result.computeVertexNormals();
+    return result;
+  }
+}
+
+function ceramic(m, bowl, loaded) {
+  const inside = loaded ? 0xb69269 : 0xffedcd;
+  m.turn(bowl ? [
+    [0, 0, 0xb5916a], [78, 0, 0xb5916a], [85, 6, ivory], [110, 10, ivory],
+    [151, 42, ivory], [171, 82, ivory], [174, 89, glaze], [174, 93, glaze],
+    [171, 95, ochre], [167, 93, ivory], [159, 74, ivory], [135, 41, inside],
+    [96, 17, inside], [0, 17, inside],
+  ] : [
+    [0, 0, 0xad8e73], [91, 0, 0xad8e73], [111, 6, ivory],
+    [174, 21, ivory], [177, 25, ochre], [175, 28, ivory], [168, 28, ivory],
+    [165, 27, glaze], [160, 26, glaze], [157, 25, ivory], [123, 13, ivory],
+    [111, 12, 0xfbf1d9], [0, 12, inside],
+  ], 24);
+}
+
+function vessel(m, type) {
+  if (type === 'cup') {
+    m.turn([[0, 0, ochre], [57, 0, ochre], [62, 6, glaze], [78, 23, glaze], [86, 110, glaze],
+      [87, 123, ochre], [87, 133, ivory], [79, 134, ivory], [70, 32, ivory], [50, 15, 0xdbbc8c], [0, 15, 0xdbbc8c]], 18);
+    m.strand(Array.from({ length: 10 }, (_, i) => {
+      const a = i / 9 * PI;
+      return [80 + 57 * sin(a), 74 + 39 * cos(a), 0, 12];
+    }), glaze, 7, true);
+  } else if (type === 'pan') {
+    m.turn([[0, 0, 0x262632], [128, 0, 0x262632], [150, 10, 0x535966], [174, 52, 0x2b333f],
+      [177, 61, 0x939f9a], [170, 61, 0xc9d5cd], [143, 15, 0x192029], [126, 11, 0x313644], [0, 11, 0x253034]], 24);
+    m.block(190, 44, 0, 55, 14, 36, 0x697378, 0xbec9c0, 0, 6);
+    m.block(274, 56, 0, 142, 24, 42, 0x222430, 0x423b37, 0, 7);
+    for (const x of [221, 325]) m.oval(x, x === 221 ? 63 : 73, 0, 6, 3, 6, 0xe4bc75);
+  }
+}
+
+function glass(m, crystal, stem) {
+  const light = 0xc7f0e8, shade = 0x628f91, white = 0xfafff6;
+  const h = stem ? 274 : 187;
+  if (stem) {
+    crystal.turn([[0, 0, shade], [69, 0, light], [71, 5, white], [16, 13, light], [9, 24, shade],
+      [8, 113, light], [19, 135, light], [58, 153, light], [80, 187, light], [82, 213, white],
+      [68, h, shade], [65, h, light], [78, 213, light], [74, 187, light], [53, 159, light], [0, 140, shade]], 18);
+    m.strand([[7, 10, 3, 1], [7, 22, 3, 3], [6, 110, 3, 2], [14, 136, 3, 1]], white, 4, true);
+    m.strand([[65, 173, 17, 0], [78, 192, 18, 6], [80, 215, 19, 4], [68, 260, 18, 0]], white, 4, true);
+    m.strand([[4, 191, 80, 0], [7, 211, 82, 3], [10, 247, 72, 0]], white, 4, true);
+  } else {
+    crystal.turn([[0, 0, shade], [60, 0, light], [67, 8, shade], [70, 26, light],
+      [79, h, light], [75, h, white], [65, 20, light], [0, 17, light]], 16);
+    m.strand([[67, 35, 18, 0], [70, 68, 18, 5], [74, 159, 18, 4], [76, 173, 18, 0]], white, 4, true);
+    m.strand([[7, 95, 73, 0], [8, 130, 76, 3], [9, 171, 77, 0]], white, 4, true);
+  }
+  const r = stem ? 68 : 79;
+  m.turn([[r, h - 4, shade], [r, h, light], [r - 4, h, white], [r - 4, h - 3, shade]], 20);
+  m.turn([[stem ? 71 : 67, 2, shade], [stem ? 71 : 67, 5, light], [stem ? 69 : 65, 6, white]], 20);
+}
+
+function arc(x, y, z, radius, start, length, width, steps) {
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const a = start + i / steps * length;
+    return [x + radius * cos(a), y, z - radius * sin(a), i === 0 || i === steps ? 0 : width];
+  });
+}
+
+function crumbs(m, y, count = 6) {
+  for (let i = 0; i < count; i++) {
+    m.oval(63 * sin(3.8 * i + 1), y + 2, 55 * cos(1.7 * i) + 30, 4 + i % 4, 2.5, 4,
+      [0x986135, 0xba4728, 0xe89e43, 0x60842b][i % 4], 4, i);
+  }
+}
+
+function soiled(m, type) {
+  const y = { plate: 12, bowl: 17, cup: 15, glass: 17, stemglass: 141, pan: 11 }[type];
+  const drink = ['glass', 'stemglass', 'cup'].includes(type);
+  if (drink) {
+    const r = type === 'stemglass' ? 20 : 47;
+    m.turn([[r, y + 3, 0x743b28], [r * 0.85, y + 4, 0x95532f], [0, y + 4, 0xc09253]], 16);
+    const lip = { cup: [83, 134], stemglass: [66, 274], glass: [77, 187] }[type];
+    m.strand(arc(0, lip[1], 0, lip[0], -1.1, 0.58, 3.4, 7), 0xa75e42);
+    if (type === 'cup') m.strand([[58, 87, 61, 0], [59, 101, 61, 5], [60, 129, 61, 6], [59, 134, 60, 3]], 0x86432b, 4, true);
+  } else {
+    m.strand(arc(-8, y + 1, 4, 66, 0.08, 3.76, 5.5, 15), 0xa95729);
+    m.strand(arc(-8, y + 1, 4, 76, 1.04, 2.1, 2.8, 9), 0xd7873f);
+    m.oval(9, y + 0.5, -16, 53, 2, 17, 0xb4612f, 7, -0.4);
+    crumbs(m, y, 12);
+  }
+}
+
+// A folded leaf has a dark rib, a pale ruffled edge, and a separate tip.
+function leaf(m, x, y, z, angle, length, width, rise, tint = 0x72ad26) {
+  let previous;
+  for (let i = 0; i <= 5; i++) {
+    const t = i / 5, u = length * t;
+    const row = [-1, 0, 1].map(side => {
+      const v = side * width * [0.08, 0.65, 1, 0.82, 0.72, 0.07][i];
+      const height = rise * t + width * sin(t * PI) * (0.22 + Math.abs(side) * 0.24) + side * width * 0.18 * sin(i * 2);
+      return m.point(x + u * cos(angle) - v * sin(angle), y + height, z - u * sin(angle) - v * cos(angle), side ? tint : 0x478120);
+    });
+    if (previous) m.join(row, previous, false);
+    previous = row;
+  }
+}
+
+function tomato(m, x, y, z, r) {
+  m.turn([[0, -0.76, 0x982117], [0.78, -0.61, 0xc42a17], [1, -0.2, 0xeb2513], [0.97, 0.07, 0xf0421f],
+    [0.78, 0.09, 0xfc8e47], [0.65, 0.085, 0xd32510], [0, 0.08, 0xffbc70]], 9,
+  (u, v, w) => [x + u * r, y + v * r - w * r * 0.17, z + w * r]);
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3;
+    m.oval(x + r * 0.47 * cos(a), y + r * (0.1 - 0.08 * sin(a)), z + r * 0.47 * sin(a), r * 0.15, 1.3, r * 0.076, 0xffd57d, 4, -a);
+  }
+}
+
+function burger(m, stage) {
+  const portion = [0, 0.28, 0.57, 1][stage];
+  const layer = (profile, shape, n = 16, filling) => m.turn(profile, n, shape, portion, filling);
+  layer([[0, 12, 0x76401c], [72, 13, 0x99521b], [86, 23, 0xcc681e], [88, 34, 0xe89c41], [85, 42, 0xffcc76], [0, 43, 0xf3b969]], null, 16, 0xffcd7d);
+  layer([[0, 39, 0x3b6723], [72, 41, 0x305d14], [98, 41, 0x337f18], [106, 52, 0x8bc822], [0, 48, 0x327111]],
+    (x, y, z, a, j) => {
+      const wave = sin(7 * a) + 0.6 * cos(11 * a);
+      return [x * (1 + 0.07 * wave), y + (j === 2 || j === 3 ? 9 * wave : 0), z * (1 + 0.05 * wave)];
+    }, 30);
+  layer([[0, 46, 0x642914], [81, 49, 0x502618], [93, 57, 0x6c3220], [95, 70, 0x944628],
+    [86, 79, 0x642717], [0, 80, 0x944628]], (x, y, z, a, j) => {
+    const k = 1 + 0.023 * cos(8 * a + j) + 0.018 * sin(5 * a);
+    return [x * k, y + (x ? sin(6 * a + j) * 2 : 0), z * k];
+  }, 22);
+  layer([[0, 78, 0xef9014], [1, 77, 0xfe9811], [1, 83, 0xffbb12], [0.85, 85, 0xffc31d], [0, 86, 0xffe05c]],
+    (x, y, z, a, j) => {
+      const edge = 93 / Math.pow(cos(a + 0.25) ** 8 + sin(a + 0.25) ** 8, 0.125);
+      const bend = j === 1 || j === 2 ? Math.max(0, edge - 96) * 0.79 : 0;
+      return [x * edge, y - bend, z * edge];
+    }, 24, 0xffc31d);
+  layer([[0, 82, 0xd72c16], [82, 83, 0xbb1a0c], [88, 91, 0xff3e15], [82, 98, 0xd51308], [0, 99, 0xf03819]]);
+  layer([[0, 96, 0x713356], [83, 97, 0xa94668], [85, 102, 0xf9b3bc], [0, 106, 0xfff2c8]]);
+  layer([[0, 101, 0xf0ae59], [89, 102, 0xffca70], [95, 109, 0xf6a441], [93, 124, 0xbf5c10],
+    [78, 144, 0xad4511], [53, 157, 0xe27c17], [24, 163, 0xea9830], [0, 164, 0xe48719]], null, 22, 0xffd690);
+  for (let i = 0; i < 31; i++) {
+    const a = (i * 2.4 + 0.34) % TAU;
+    if (portion < 1 && (a > TAU * portion - 0.13 || a < 0.13)) continue;
+    const r = 75 * Math.sqrt((i + 0.6) / 31), x = r * cos(a), z = -r * sin(a);
+    const h = 164 - r * r * 0.002 - r ** 4 * 0.00000018;
+    const yaw = a + 0.95 * cos(i * 1.83);
+    m.oval(x, h + 0.5, z, 5.8, 2.4, 2.7, i % 4 ? 0xffe3a4 : 0xffce75, 4, yaw, -r * 0.036 * cos(a - yaw));
+  }
+}
+
+function avocado(m, x, y, z, a, size) {
+  const slices = arc(x, y, z, size, a, 2.13, 11, 7);
+  m.strand(slices, 0x99c031, 6);
+  m.strand(arc(x, y + 5, z, size - 4, a, 2.13, 7, 7), 0xe0e84c);
+}
+
+function salad(m, stage) {
+  const r = 55 + stage * 14;
+  m.turn([[0, 12, 0x35541d], [r * 0.66, 12, 0x38651f], [r, 20, 0x569d24], [r + 4, 28, 0x9dcc2c],
+    [r * 0.7, 26 + stage * 6, 0x438022], [0, 31 + stage * 6, 0x82bb20]], 18,
+  (x, y, z, a, j) => {
+    const wave = sin(7 * a + j) + 0.42 * cos(3 * a);
+    const ripple = 1 + wave * 0.12;
+    return [x * ripple, y + (j > 1 ? wave * 5 : 0), z * ripple];
+  });
+  for (let i = 0; i < stage * 5; i++) {
+    const a = i * 2.4;
+    leaf(m, -12 * cos(a), 13 + i * 2, 12 * sin(a), a, 136 - i * 3, 36 + i % 4 * 4, 5 + i % 3 * 14,
+      [0x71a82a, 0x3c9e36, 0xb8d738, 0x8dbc2b][i % 4]);
+  }
+  for (let i = 0; i < stage; i++) {
+    const a = i * 2.1 + 0.6, y = 32 + 12 * stage;
+    tomato(m, 76 * cos(a), y, 76 * sin(a), 26);
+    avocado(m, 43 * sin(a), y, -43 * cos(a), 0.6 - a, 43);
+    m.oval(86 * sin(a), y + 2, -86 * cos(a), 15, 13, 15, ivory, 7);
+    m.strand(arc(18 * cos(a), y - 1, 18 * sin(a), 41 + i * 4, a, 2.7, 4, 9), 0xd05d8b);
+  }
+}
+
+function fryPlate(m, stage) {
+  m.turn([[0, 12, 0x904e1f], [38, 13, 0x813518], [42, 22, glaze], [46, 54, glaze],
+    [46, 58, ochre], [41, 58, ivory], [39, 53, ivory], [39, 40 + 3 * stage, 0x9d1c0b],
+    [24, 42 + 3 * stage, 0xdb2910], [0, 44 + 3 * stage, 0xff4815]], 14,
+  (x, y, z) => [x - 74, y, z - 37]);
+  for (let i = 0; i < stage * 5; i++) {
+    const layer = Math.floor(i / 5), row = i % 5;
+    const a = [-1.21, 0.19, -0.94][layer] + sin(i * 6.9) * 0.25;
+    const x = 31 + sin(i * 4) * 9 + (row - 2) * 22 * sin(a);
+    const z = 17 + 17 * sin(1.82 * i) + (row - 2) * 22 * cos(a);
+    const y = 22 + layer * 18 + layer * cos(i * 17);
+    const slope = (1 + layer * 3) * sin(i * 8), half = 61 + 13 * cos(i * 7.8);
+    const top = [0xffd13d, 0xffaf19, 0xffc22a][i % 3];
+    const golden = [0xaf550d, 0xe69119, 0xd77614][i % 3];
+    let previous;
+    for (const t of [-1, -0.89, 0.88, 1]) {
+      const tip = Math.abs(t) === 1;
+      const row = [[1, -1], [1, 1], [-1, 1], [-1, -1]].map(([v, w]) => {
+        const local = w * (tip ? 6 : 9);
+        return m.point(x + t * half * cos(a) + local * sin(a), y + slope * t + v * (tip ? 6 : 10),
+          z - t * half * sin(a) + local * cos(a), tip ? 0xb6570f : v === 1 ? top : golden);
+      });
+      if (previous) m.join(previous, row);
+      if (tip) {
+        const [a, b, c, d] = t === -1 ? row.toReversed() : row;
+        m.indices.push(a, b, c, a, c, d);
+      }
+      previous = row;
+    }
+    for (let k = 0; k < 3; k++) {
+      const f = 0.54 * cos(k * 7 + i);
+      m.oval(x + half * f * cos(a), y + 10 + slope * f, z - half * f * sin(a), 3 + i % 4, 1.7, 2,
+        (i + k) % 3 ? ivory : 0x457c24, 4, a + k);
+    }
+  }
+}
+
+function entree(m, stage, chicken) {
+  const yaw = chicken ? 0.56 : -0.27;
+  const center = chicken ? -26 : -22;
+  function place(x, y, z) {
+    return [center + x * cos(yaw) + z * sin(yaw), y, z * cos(yaw) - x * sin(yaw)];
+  }
+  const sauce = chicken ? 0xd45617 : 0x783118;
+  m.oval(...place(0, 13, 0), 99, 2, 82, sauce, 12, yaw);
+  m.strand(arc(0, 13, 0, 101, 1.83, 3.8, 7.5, 16), sauce, 5);
+  for (let i = 0; i < 3; i++) m.oval(95 - 15 * i, 14, 53 + i * 20, 8 - 2 * i, 2, 8 - 2 * i, sauce, 6);
+  for (let i = 0; i < stage + 1; i++) {
+    const offset = i * 40 - 58;
+    const length = [57, 68, 63, 46][i];
+    const h = (chicken ? 56 : 53) - 7 * Math.abs(i - 1.3);
+    m.turn([[0, 13, sauce], [0.9, 15, 0x813709], [1, 19, chicken ? 0xc47520 : 0x632612],
+      [1, h - 11, chicken ? 0xffce78 : 0xb04a32], [0.95, h - 4, chicken ? 0xd67b11 : 0x703317],
+      [0.83, h, chicken ? 0xffb02d : 0xaa4e22], [0, h + 6, chicken ? 0xe8911b : 0x783115]], 10,
+    (x, y, z, a) => {
+      const r = 1 / Math.pow(cos(a) ** 6 + sin(a) ** 6, 1 / 6);
+      const lean = chicken ? (y - 13) * 0.49 : -0.23 * (y - 13);
+      return place(offset + lean + x * (chicken ? 20 : 21) * r + 5 * sin(i + z * 3), y, z * length * r + 9 * sin(i * 5.5 + z));
+    });
+    for (let j = -1; j <= 1; j += 2) {
+      const z = length * j * 0.43;
+      m.strand([[-18, 0], [-10, 3], [1, 5], [13, 3], [19, 0]].map(([x, dy]) =>
+        [...place(x + offset + (h - 13) * (chicken ? 0.49 : -0.23), h + dy - 2, z + 0.4 * x), dy && 3.7]), chicken ? 0xa04c0b : 0x47221b);
+    }
+  }
+  const x = place(chicken ? 0 : -26, 0, 0)[0];
+  m.block(x, chicken ? 63 : 60, 0, 29, 8, 26, 0xffbc27, 0xffdc51, 0.22);
+  for (let i = 0; i < 5; i++) leaf(m, x, chicken ? 67 : 64, 0, i * 2.37, 23 + 8 * cos(i), 8, 4, 0x699d19);
+  if (chicken) {
+    for (let i = 0; i < stage; i++) avocado(m, 54, 21 + i * 7, -10 + i * 18, -1.17, 51);
+    tomato(m, 0, 29, 107, 22);
+  } else {
+    for (let i = 0; i < stage; i++) {
+      const z = -66 - 12 * i;
+      m.strand([[-62, 18, z, 4], [0, 18, z, 7], [55, 19, z, 6], [70, 20, z, 8], [85, 22, z, 0]], 0x639421, 6);
+      if (i < 2) tomato(m, 77 + i % 2 * 23, 27, -41 + i * 36, 21);
+    }
+  }
+}
+
+function mushroom(m, x, y, z, r, tilt, sides = 7) {
+  const shade = 0x744527;
+  const profile = sides < 7 ? [[0.31, -1, ivory], [0.42, 0, 0xcc9760], [1, 0.05, shade], [0.76, 0.52, 0xdda275], [0, 0.71, 0xffdda4]] :
+    [[0.26, -0.85, ivory], [0.38, -0.1, 0xffdb90], [0.8, -0.08, shade], [1, 0, 0x6e381b], [0.87, 0.46, 0xb37545], [0, 0.76, 0xeab886]];
+  m.turn(profile, sides, (u, v, w) => [x + (u * cos(tilt) - v * sin(tilt)) * r, y + (u * sin(tilt) + v * cos(tilt)) * r, z + w * r]);
+}
+
+function bowlFood(m, stage, pasta) {
+  const h = 31 + 15 * stage, radius = 106 + 14 * stage;
+  const sauce = pasta ? 0x992610 : 0xb06a31;
+  m.turn([[0, 18, sauce], [91, 18, sauce], [radius, h - 3, sauce], [radius - 2, h, sauce],
+    [radius * 0.64, h + 12, pasta ? 0xda310c : 0xeac384], [0, h + 19, pasta ? 0xeb5117 : 0xffdd93]], 18);
+  if (pasta) {
+    // Loose, nested strands wind up above the rim and back into the sauce.
+    for (let j = 0; j < stage * 2; j++) {
+      const path = Array.from({ length: 17 }, (_, i) => {
+        const a = i * 0.446 + j * 2.6, r = radius - 24 - j * 13 + 13 * sin(a * 3 + j);
+        const y = h + j * 6 + 10 + sin(a * 3 + j * 2) * 10;
+        return [cos(a) * r + 12 * sin(j), y - (i === 0 || i === 16 ? 17 : 0), -sin(a) * r, 9];
+      });
+      m.strand(path, [0xf6a11b, 0xffbf33, 0xe67810][j % 3]);
+    }
+    for (let i = 0; i < stage; i++) tomato(m, 77 * cos(2.16 * i), h + stage * 8 + 16, 78 * sin(2.16 * i), 22);
+    m.oval(0, h + stage * 9, 0, 56, 19, 46, 0xd62c10, 9, 0.4);
+  } else {
+    for (let i = 0; i < 31 * stage; i++) {
+      const a = i * 2.4, r = Math.sqrt(i / (31 * stage)) * (radius - 14);
+      const y = h + 20 - 17 * (r / radius) ** 2;
+      m.oval(r * cos(a), y, r * sin(a), 12, 6, 6, [0xffe6b1, 0xda8636, 0xffcd78, 0xffda95, 0x6f9430][i % 5], 4, a * 2);
+    }
+    for (let i = 0; i < stage * 2; i++) {
+      const a = 2.39 * i;
+      mushroom(m, 78 * cos(a), h + 24, 70 * sin(a), 23 + 6 * sin(i), cos(i * 2) * 0.69);
+    }
+  }
+  const top = h + (pasta ? stage * 9 + 17 : 20);
+  for (let i = 0; i < 4; i++) leaf(m, 0, top, 0, i * 2.4 + 0.3, 30 + 17 * sin(i), 13, 8 + cos(i * 5) * 3);
+}
+
+function marketBox(m) {
+  m.block(0, 33, 0, 213, 66, 272, 0x935528, 0x68432a);
+  for (const side of [-1, 1]) {
+    for (const y of [26, 75]) {
+      m.block(side * 110, y, 0, 15, 42, 268, y === 75 ? 0xc07133 : 0xbc632b, 0xf0b365);
+      m.block(0, y, side * 141, 234, 42, 15, y === 75 ? 0xd98841 : 0xbb6a30, 0xeeb166);
+    }
+    for (const end of [-1, 1]) m.block(side * 94, 51, end * 123, 20, 102, 22, 0xa3502b, 0xf2bf74);
+    for (const y of [25, 76]) m.oval(side * 94, y, 149, 4.5, 4.5, 2.5, 0x59382d, 4);
+  }
+}
+
+function sack(m, flour) {
+  const tint = flour ? 0xeddaa9 : 0xc99d64, stripe = flour ? 0xb3341e : 0x36754f;
+  m.turn([[0, 62, tint], [65, 65, tint], [81, 102, tint], [82, 154, tint], [70, 193, tint], [66, 210, tint],
+    [70, 214, stripe], [72, 222, stripe], [0, 222, stripe]], 8, (x, y, z, a) => {
+    const edge = 1 / Math.pow(cos(a) ** 6 + sin(a) ** 6, 1 / 6);
+    return [x * edge, y, z * edge * Math.min(1.17, 0.17 + (210 - y) / 44)];
+  });
+  m.block(0, 137, 96, 86, 70, 5, stripe);
+  if (flour) {
+    m.block(0, 137, 99, 3, 46, 4, ivory);
+    for (let j = 0; j < 3; j++) for (const side of [-1, 1]) {
+      m.oval(11 * side, 126 + j * 13, 101, 11, 5, 3, ivory, 4, 0, 5 * side);
+    }
+  } else {
+    for (let i = 0; i < 3; i++) m.oval((i - 1) * 19, 137, 100, 7, 18, 3, ivory, 7, 0, -9);
+  }
+}
+
+function coffee(m) {
+  m.turn([[0, 65, 0x28171c], [80, 65, 0x28171c], [83, 75, 0x71321c], [83, 158, 0x9a4a28],
+    [84, 170, 0xe59a39], [87, 173, 0x33212a], [87, 188, 0x26151e], [82, 193, ochre],
+    [77, 188, 0x372833], [0, 188, 0x26151e]], 12);
+  m.oval(0, 127, 82, 43, 37, 4, ivory, 9);
+  for (const side of [-1, 1]) m.oval(side * 12, 128, 86, 9, 24, 4, 0x602916, 6, 0, 6);
+  for (const side of [-1, 1]) m.oval(side * 14, 190, 0, 13, 3, 34, ochre, 7, 0.47);
+}
+
+function butcher(m, beef) {
+  m.block(0, 79, 0, 176, 22, 226, 0xc6a774, ivory);
+  if (beef) {
+    m.turn([[0, 89, 0x891c22], [68, 90, 0xb51b23], [74, 116, 0xd34238], [73, 128, ivory],
+      [66, 130, ivory], [61, 131, 0xe44738], [0, 134, 0xbe2529]], 12,
+    (x, y, z, a) => [x * (1 + 0.16 * sin(3 * a)), y, z * 1.34]);
+    for (let i = -1; i <= 1; i++) {
+      m.strand([[-48, 132, 26 * i, 0], [-27, 134, 35 * i + 8, 2], [16, 134, 29 * i - 9, 3], [52, 132, 34 * i + 7, 0]], 0xfcd1b4);
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      m.oval(20 * side, 116, 50 * side, 70, 38, 45, 0xe89573, 9, side * 0.16);
+      m.oval(-27 * side, 111, 54 * side, 50, 24, 26, 0xf7c6a0, 8, side * 0.16);
+      for (const offset of [-1, 1]) m.oval(-73 * side, 118, 58 * side + offset * 9, 16, 14, 12, ivory, 6);
+    }
+  }
+}
+
+function produce(m, id) {
+  for (let i = 0; i < 6; i++) {
+    const x = (i % 2 ? 47 : -48) + 5 * sin(2 * i), z = (Math.floor(i / 2) - 1) * 83 + 6 * cos(i);
+    const y = 103 + 9 * sin(3.5 * i + 1);
+    if (id === 'mushroom') {
+      mushroom(m, x, y + 7, z, 45, 0.4 * sin(3 * i + 1), 6);
+    } else if (id === 'potato') {
+      m.oval(x, y, z, 47, 37, 41, i % 2 ? 0xd29644 : 0xeda953, 7, i);
+      m.oval(x + 10 * sin(3.7 * i), y + 34, z + 9 * cos(i), 6, 3, 4, 0xaa6129, 4);
+    } else if (id === 'tomato') {
+      m.oval(x, y, z, 47, 42, 44, i % 3 ? 0xe5240d : 0xe9450f, 7);
+      for (let k = 0; k < 4; k++) {
+        const a = k * PI / 2 + i, u = 26 * cos(a), v = 26 * sin(a);
+        m.indices.push(m.point(x - v / 4, y + 46, z + u / 4, 0x4b8b2f), m.point(x + u, y + 36, z + v, 0x7ba921),
+          m.point(x + v / 4, y + 46, z - u / 4, 0x274d22));
+      }
+    } else if (id === 'avocado') {
+      const half = i === 3;
+      const profile = half ? [[0, -36, glaze], [39, -16, 0x344918], [43, 15, 0x415922], [38, 20, 0xa2bf2e], [0, 20, 0xffec74]] :
+        [[0, -36, glaze], [41, -12, 0x26401e], [39, 18, 0x466926], [0, 42, 0x7f9833]];
+      m.turn(profile, 7, (u, v, w) => [x + u * (1 + w * 0.007), y + v, z + w * 1.16]);
+      if (half) m.oval(x, y + 22, z + 9, 19, 17, 19, 0x9f4c1f, 7);
+    }
+  }
+}
+
+const dishes = {
+  salad, fries: fryPlate,
+  pasta: (m, stage) => bowlFood(m, stage, true),
+  risotto: (m, stage) => bowlFood(m, stage, false),
+  steak: (m, stage) => entree(m, stage, false),
+  'chef-special': (m, stage) => entree(m, stage, true),
+};
+
+export function createCuisine({ addMesh, material }) {
+  const finish = material('#ffffff', { vertexColors: true, roughness: 0.51 });
+  const metal = material('#ffffff', { vertexColors: true, roughness: 0.39, metalness: 0.25 });
+  const clear = material('#ffffff', { vertexColors: true, roughness: 0.18, transparent: true, opacity: 0.42, depthWrite: false });
+
+  function ingredientModel(id) {
+    const group = new THREE.Group(), m = new Sculpture();
+    marketBox(m);
+    if (id === 'coffee') coffee(m);
+    else if (id === 'flour' || id === 'rice') sack(m, id === 'flour');
+    else if (id === 'steak' || id === 'chicken') butcher(m, id === 'steak');
+    else produce(m, id);
+    addMesh(group, m.geometry(), finish);
+    return group;
+  }
+
+  function wareModel(type, { dirty = false, recipeId = null, remaining = 1 } = {}) {
+    const group = new THREE.Group(), m = new Sculpture();
+    const stage = Math.ceil(Math.min(1, Math.max(0, remaining)) * 3);
+    if (type === 'plate' || type === 'bowl') {
+      ceramic(m, type === 'bowl', Boolean(recipeId && stage && !dirty));
+      if (recipeId && !dirty) {
+        if (stage && recipeId === 'burger') {
+          const sandwich = new Sculpture();
+          burger(sandwich, stage);
+          addMesh(group, sandwich.geometry(), finish).name = 'sandwich';
+        } else if (stage && Object.hasOwn(dishes, recipeId)) dishes[recipeId](m, stage);
+        if (stage < 3) crumbs(m, type === 'bowl' ? 17 : 12);
+      }
+    } else if (type === 'glass' || type === 'stemglass') {
+      const crystal = new Sculpture();
+      glass(m, crystal, type === 'stemglass');
+      addMesh(group, crystal.geometry(), clear).castShadow = false;
+    } else vessel(m, type);
+    if (dirty) soiled(m, type);
+    addMesh(group, m.geometry(), type === 'pan' ? metal : finish);
+    return group;
+  }
+
+  return { wareModel, ingredientModel };
+}
