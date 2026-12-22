@@ -5,6 +5,8 @@ import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from '.
 import { neighborhood } from './neighborhood.js';
 import { traffic } from './traffic.js';
 import { receiving } from './receiving.js';
+import { serviceCamera } from './serviceCamera.js';
+import { ceiling } from './ceiling.js';
 import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
@@ -50,7 +52,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   renderer.domElement.setAttribute('aria-label', 'Interactive restaurant. Click a tile to build. Drag with the right mouse button to rotate and use the wheel to zoom.');
   container.appendChild(renderer.domElement);
 
-  const camera = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
+  const desk = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
+  const director = serviceCamera(callbacks.onServiceView);
+  let camera = desk;
   const home = { azimuth: -0.601, pitch: 0.528, zoom: 2.05, height: 1.14 };
   const target = new THREE.Vector3(12, home.height, 11.5);
   let azimuth = home.azimuth, elevation = home.pitch, zoomLevel = home.zoom, view = 'isometric', wallMode = 'cutaway';
@@ -216,7 +220,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   neighborhood(tools, garden, batches.replace);
   const street = traffic(tools, batches);
   const delivery = receiving(scene, { ...tools, ingredientModel }, batches, lights, groundAt);
-  let resetPorter = true;
+  const roof = ceiling({ ...tools, clearChildren }, batches);
+  let resetPorter = true, visit, roofDirty = true;
   let property;
   const ownership = new THREE.Group();
   const cursor = box(scene, 1.01, 0.025, 1.01, material('#d4c47f', { transparent:true, opacity:0.42, depthWrite:false }), 0,0.055,0); cursor.visible = false;
@@ -562,7 +567,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
     const time = game.elapsed + fraction;
-    const visit = street.draw(game, fraction);
+    visit = street.draw(game, fraction);
     delivery.draw(visit, time, dt, paused, resetPorter);
     resetPorter = false;
     if (hearth.draw(time)) syncBaskets();
@@ -926,6 +931,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     });
     let objectId=null;
     if(hits.length) { let obj=hits[0].object; while(obj&&!obj.userData.objectId)obj=obj.parent; objectId=obj?.userData.objectId; }
+    // From a seated camera a face can be above the horizon. Picking it
+    // should not depend on the ray continuing to a tile on the floor.
+    if (director.active) return objectId ? { objectId } : null;
     if(!raycaster.ray.intersectPlane(plane,hitPoint))return null;
     const floorHit=raycaster.intersectObjects(floorLayer.children,true)[0];
     if(floorHit)hitPoint.copy(floorHit.point);
@@ -943,16 +951,22 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function onPointerDown(event) {
     if(event.button>2||drag)return;
     event.preventDefault();
-    const pan=event.button===1||event.shiftKey||(event.pointerType==='touch'&&!tool),startCell=pick(event);
+    const pan=event.button===1||event.shiftKey||(event.pointerType==='touch'&&!tool),startCell=director.active ? null : pick(event);
     const stroke=event.button===0&&!pan&&startCell&&(tool?.type==='FLOOR'||(tool?.type==='PLACE'&&['wall','window'].includes(tool.itemType)));
     drag={x:event.clientX,y:event.clientY,lastX:event.clientX,lastY:event.clientY,button:event.button,pointerId:event.pointerId,moved:false,pan,stroke,startCell,endCell:startCell};
     canvas.setPointerCapture(event.pointerId);
   }
   function onPointerMove(event) {
     if(drag&&drag.pointerId!==event.pointerId)return;
+    if (director.active && !drag) return;
     if(drag) {
       const dx = event.clientX - (drag.moved ? drag.lastX : drag.x), dy = event.clientY - (drag.moved ? drag.lastY : drag.y);
       if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)>5)drag.moved=true;
+      if (director.active) {
+        if (drag.moved) { director.orbit(-dx * 0.006, dy * 0.005); needsRender = true; }
+        drag.lastX = event.clientX; drag.lastY = event.clientY;
+        return;
+      }
       if(drag.pan && drag.moved) {
         if (following) follow(null);
         panByPixels(-dx, -dy, 25 / zoomLevel / height);
@@ -987,6 +1001,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     if(was.moved)return;
     const cell=pick(event); if(!cell)return;
+    if (director.active) {
+      if (people.has(cell.objectId)) { director.inspect(cell.objectId); needsRender = true; }
+      return;
+    }
     if(cell.objectId && (!tool || tool.type==='REMOVE')) callbacks.onObjectClick?.(cell.objectId);
     else callbacks.onTileClick?.({x:cell.x,z:cell.z});
   }
@@ -999,16 +1017,21 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function onWheel(event) {
     event.preventDefault();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
+    if (director.active) {
+      director.zoom(-delta * 0.001);
+      needsRender = true;
+      return;
+    }
     autoFrame = false;
     const old = zoomLevel, rect = canvas.getBoundingClientRect();
-    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1);
     zoomLevel = clamp(old * Math.exp(-delta * 0.001), 0.55, 7.5);
     if (following) updateCamera();
     else panByPixels(event.clientX - rect.left - width / 2, event.clientY - rect.top - height / 2, 25 / height * (1 / old - 1 / zoomLevel));
     onPointerMove(event);
   }
   function onDoubleClick(event) {
-    if (tool || event.button || event.shiftKey) return;
+    if (director.active || tool || event.button || event.shiftKey) return;
     const id = pick(event)?.objectId;
     if (people.has(id)) follow(id);
   }
@@ -1022,7 +1045,24 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const listeners={pointerdown:onPointerDown,pointermove:onPointerMove,pointerup:onPointerUp,pointerleave:onPointerLeave,pointercancel:onCancel,lostpointercapture:onCancel,wheel:onWheel,dblclick:onDoubleClick,contextmenu:onContext};
   for(const [name,fn]of Object.entries(listeners))canvas.addEventListener(name,fn,{passive:false});
 
+  function watch(active) {
+    if (active === director.active || !game) return;
+    onCancel();
+    if (active) {
+      follow(null);
+      onPointerLeave();
+      director.layout(game);
+    }
+    director.toggle(active);
+    camera = active ? director.camera : desk;
+    canvas.style.cursor = active ? '' : tool ? 'crosshair' : 'default';
+    if (active && roofDirty) { roof.rebuild(game); roofDirty = false; }
+    roof.setVisible(active);
+    updateCamera();
+    updateHoverVisual();
+  }
   function follow(id) {
+    if (director.active) watch(false);
     const person = people.get(id);
     following = person ? id : null;
     if (person) {
@@ -1049,6 +1089,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function updateCamera() {
     needsRender = true;
+    if (director.active) { updateCutaway(); return; }
     const heightSpan=25/zoomLevel,aspect=width/height;
     camera.left=-heightSpan*aspect/2;camera.right=heightSpan*aspect/2;camera.top=heightSpan/2;camera.bottom=-heightSpan/2;
     const e=view==='top'?1.54:elevation, distance=42;
@@ -1068,7 +1109,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       const edge = alongX ? d.x + 0.5 - target.x : d.z + 0.5 - target.z;
       const front = surfaceHeight(d.x + (alongX ? side : 0), d.z + (alongX ? 0 : side));
       const inFront = side * edge > (front === 0.1 ? 1.25 : -0.46);
-      const low = wallMode === 'low' || (wallMode === 'cutaway' && (view === 'top' || inFront));
+      const low = !director.active && (wallMode === 'low' || (wallMode === 'cutaway' && (view === 'top' || inFront)));
       if (cutWall(group, low)) wallsDirty = true;
     }
     for(const group of objects.values()) {
@@ -1179,7 +1220,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     dt = Math.min(dt, 0.1);
     if (game) animateService(dt * game.speed);
     contacts.draw(pedestrians, groundAt, chairs, street);
-    if (following) {
+    if (director.active) {
+      director.sample(game, visit, people, delivery.actor, width / height);
+      roof.setVisible(camera.position.y < 2.695);
+    } else if (following) {
       const person = people.get(following);
       if (!person) frameRoom();
       else if (Math.abs(target.x - person.position.x) + Math.abs(target.z - person.position.z) > 0.0001) {
@@ -1199,13 +1243,17 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
 
   return {
-    draw, follow, frameRoom,
+    draw, follow, frameRoom, watch,
+    nextStory() { director.inspect(); needsRender = true; },
+    pinStory() { director.pin(); needsRender = true; },
     update(nextGame, layout = true, stepping = false) {
       if(disposed)return;
       const replaced=game&&game!==nextGame;game=nextGame;
       needsRender = true;
       if (layout || replaced) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
+        roofDirty = true;
+        if (director.active && !replaced) { director.layout(game); roof.rebuild(game); roofDirty = false; }
       } else if (view === 'hygiene') syncFloors();
       syncPeople(replaced); syncTableProps(); syncSupplies(replaced); syncService(replaced, layout);
       if (stepping) {
@@ -1216,21 +1264,33 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if (replaced) frameRoom();
       if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },
-    setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;if (property) property.visible=Boolean(tool);rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
+    setTool(nextTool) { if ((director.active || following) && nextTool) follow(null); onCancel();tool=nextTool;if (property) property.visible=Boolean(tool);rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
     setRotation(value) { rotation=Number(value)||0;updateHoverVisual(); },
     setView(nextView) {
+      if (director.active) watch(false);
       view = ['top', 'decor', 'hygiene'].includes(nextView) ? nextView : 'isometric';
       if (autoFrame) zoomLevel = framingZoom();
       floorSignature = ''; syncFloors(); updateCamera();
     },
     setWallMode(nextMode){wallMode=['full','cutaway','low'].includes(nextMode)?nextMode:'full';updateCamera();updateHoverVisual();},
-    pan(dx,dz){if(following)follow(null);target.x=clamp(target.x+(Number(dx)||0),-4,28);target.z=clamp(target.z+(Number(dz)||0),-4,28);updateCamera();},
-    rotate(delta) { azimuth+=Number(delta)||0;updateCamera(); },
+    pan(dx,dz){if(following||director.active)follow(null);target.x=clamp(target.x+(Number(dx)||0),-4,28);target.z=clamp(target.z+(Number(dz)||0),-4,28);updateCamera();},
+    rotate(delta) {
+      if (director.active) { director.orbit(Number(delta) || 0, 0); needsRender = true; return; }
+      azimuth += Number(delta) || 0; updateCamera();
+    },
     zoom(delta) { autoFrame=false;zoomLevel=clamp(zoomLevel*Math.exp(Number(delta)||0),0.55,7.5);updateCamera(); },
     resize,
     thumbnail,
     personThumbnail,
-    screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
+    screenPosition(x, z) {
+      const p = new THREE.Vector3(x + 0.5, surfaceHeight(x, z), z + 0.5).project(camera);
+      const pixel = clientPoint(p, { left: 0, top: 0, width, height });
+      if (director.active) pixel.camera = {
+        eye: camera.position.toArray(), focus: director.focus.toArray(), fov: camera.fov,
+        aspect: camera.aspect, near: camera.near, far: camera.far, subject: director.story?.id, action: director.story?.kind,
+      };
+      return pixel;
+    },
     dispose() {
       if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);

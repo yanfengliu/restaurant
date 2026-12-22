@@ -256,3 +256,69 @@ button.stat:hover { background: #bd87351c; }
   .camera-tools { bottom: 76px; }
   .view-caption { display: none; }
 }
+
+/* Keep the scene legible at table height. Playback and watch controls are
+   part of the running restaurant, so the simulation never changes speed. */
+.watch-control, .live-tools {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  bottom: var(--edge);
+  font: 600 var(--type) var(--sans);
+}
+.watch-control { left: var(--edge); }
+.watch-control button, .live-tools button {
+  display: flex;
+  align-items: center;
+  height: var(--button);
+  gap: .63em;
+  padding: .52em .83em;
+}
+.watch-control .icon { color: var(--brass); }
+.watch-control kbd, .live-tools kbd {
+  border: 1px solid #ebdcab82;
+  padding: .19em .42em;
+  border-radius: 5px;
+  font: 600 .91em var(--sans);
+}
+.live-tools { right: var(--edge); }
+.live-tools button[aria-pressed="true"] { background: var(--brass); color: #183932; }
+.live-tools [data-action="watch"] { margin-left: 5px; background: #ffe2a820; }
+#game.watching :is(.bottom-bar, .camera-tools, .restaurant, .session-controls, .view-caption, .watch-control, .construction-hint) { display: none; }
+.watching .topbar { justify-content: flex-end; }
+.watching .restaurant-canvas { cursor: grab; }
+.watching .restaurant-canvas:active { cursor: grabbing; }
+#live-controls { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+#live-controls .live-tools { pointer-events: auto; }
+#live-controls::before {
+  position: absolute;
+  content: "";
+  pointer-events: none;
+  inset: auto 0 0;
+  height: 18vh;
+  background: linear-gradient(transparent, #0d291d6e);
+}
+.live-label {
+  position: absolute;
+  bottom: calc(1.2em + var(--edge));
+  left: calc(1.4em + var(--edge));
+  pointer-events: none;
+  color: var(--paper);
+  font: 600 var(--type) var(--sans);
+  text-shadow: 0 1px 5px #0c241dbf, 0 2px 15px #112c25af;
+}
+.live-label span { letter-spacing: .12em; font-size: .92em; text-transform: uppercase; }
+.live-label strong { display: block; margin-top: .16em; font: bold 2.13em var(--serif); }
+@media (min-width: 1010px) { .view-caption { bottom: calc(2 * var(--edge) + var(--button) + 9px); } }
+@media (max-width: 1009px) {
+  .watch-control { bottom: var(--base); }
+  .watch-control span, .watch-control kbd { display: none; }
+  .view-caption { display: none; }
+}
+@media (max-width: 650px) {
+  .live-label { bottom: calc(var(--base) + 4px); font-size: 11px; left: var(--edge); }
+  .live-tools { right: auto; left: var(--edge); }
+  .live-tools kbd { display: none; }
+}
