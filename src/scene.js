@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
@@ -129,11 +130,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const line = kitchen(tools);
   const fabric = architecture(tools);
   const shade = material('#000000', { colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
-  function stem(group, x = 0, y = 0.9, z = 0) {
-    cyl(group, 0.018, 0.25, palette.leaf, x, y + 0.11, z, 5);
-    for (let i = 0; i < 5; i++) sphere(group, 0.048, palette.red, x + Math.cos(i * TAU / 5) * 0.043, y + 0.25, z + Math.sin(i * TAU / 5) * 0.043);
-    sphere(group, 0.035, palette.brass, x, y + 0.265, z);
-  }
+  const garden = botany(tools);
   function plate(group, x = 0, y = 0.84, z = 0, food = true) {
     cyl(group, 0.18, 0.025, palette.white, x, y, z, 20);
     if (food) {
@@ -187,14 +184,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         cyl(g, 0.19, 0.3, palette.white, 0, 0.19, 0.06, 12); const bowl = cyl(g, 0.27, 0.16, palette.white, 0, 0.41, 0.09, 16); bowl.scale.z = 1.3;
         const water = cyl(g, 0.18, 0.016, material('#8fa8a8'), 0, 0.5, 0.1, 16); water.scale.z = 1.3;
         box(g, 0.5, 0.52, 0.19, palette.white, 0, 0.58, -0.24); box(g, 0.53, 0.045, 0.23, palette.cream, 0, 0.86, -0.24); box(g, 0.08, 0.02, 0.04, palette.steel, 0.16, 0.89, -0.24); break;
-      case 'plant':
-        cyl(g, 0.25, 0.42, material('#ad7054'), 0, 0.23, 0, 8, 0.31); cyl(g, 0.27, 0.03, palette.soil, 0, 0.45, 0, 8);
-        cyl(g, 0.035, 0.6, palette.darkwood, 0, 0.73, 0, 6);
-        for (let i = 0; i < 8; i++) { const a = i * 2.4; const leaf = sphere(g, 0.22, i % 2 ? palette.leaf : palette.leafLight, Math.cos(a) * 0.18, 0.71 + (i % 3) * 0.17, Math.sin(a) * 0.18); leaf.scale.set(0.8, 1.2, 0.65); } break;
-      case 'flowerbox':
-        box(g, 0.9, 0.35, 0.5, palette.wood, 0, 0.22, 0); box(g, 0.77, 0.025, 0.38, palette.soil, 0, 0.405, 0);
-        for (let i = -3; i <= 3; i++) box(g, 0.055, 0.37, 0.04, palette.lightwood, i * 0.125, 0.23, 0.26);
-        for (let i = 0; i < 7; i++) stem(g, -0.33 + (i % 4) * 0.21, 0.35, (i % 2 ? -1 : 1) * 0.1); break;
+      case 'plant': garden.plant(g, seed); break;
+      case 'flowerbox': garden.flowerbox(g, seed); break;
       case 'wall': case 'window': case 'door': fabric.wall(g, type, connections, elevation); break;
       case 'divider':
         box(g, 0.94, 0.85, 0.14, palette.wood, 0, 0.45, 0); box(g, 1, 0.065, 0.21, palette.lightwood, 0, 0.91, 0);
@@ -228,13 +219,15 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   for (let i = -2; i < 28; i++) box(world, 0.015, 0.012, 1.92, material('#aaa99c'), i, 0.071, -1);
   box(world, 1.7, 0.05, 5, material('#b9b6a6'), 11.5, 0.015, 2.5);
   // A quiet street frames the plot without hiding the dining room.
-  function tree(x, z, scale = 1) {
-    const t = new THREE.Group(); t.position.set(x, 0, z); t.scale.setScalar(scale);
-    cyl(t, 0.13, 1.6, palette.darkwood, 0, 0.8, 0, 7);
-    for (let n = 0; n < 3; n++) { const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.94 - n * 0.14, 1.45, 7), n % 2 ? palette.leafLight : palette.leaf); geometries.add(canopy.geometry); canopy.position.y = 1.35 + n * 0.57; canopy.castShadow = true; t.add(canopy); }
-    world.add(t);
+  function tree(x, z, seed, level = -0.1) {
+    const root = garden.tree(new THREE.Group(), seed);
+    root.position.set(x, level, z);
+    world.add(root);
   }
-  for (const [x,z,s] of [[-2,1,1.1],[-3,8,1],[-2,17,1.15],[2,-2,1.05],[9,-3,1.2],[19,-2,1.15],[26,1,1.05],[27,9,1.1],[27,18,1],[-4,23,1.1]]) tree(x,z,s);
+  for (const [x, z, seed] of [[-2.65, 1.5, 12], [-2.71, 6.3, 8], [-2.55, 12.8, 7],
+    [-2.7, 19.4, 2], [-2.81, 24, 18], [26.54, 2, 14], [26.55, 8, 19], [26.88, 16, 6],
+    [26.44, 21, 8], [6.54, 26.71, 5], [15.51, 26.6, 21]]) tree(x, z, seed);
+  for (const [x, seed] of [[2.45, 5], [8.28, 7], [15.27, 12], [21.68, 9]]) tree(x, -1.14, seed, 0.065);
   function car(x,z,color) {
     const carGroup = new THREE.Group(); carGroup.position.set(x,0,z);
     box(carGroup, 2.3, 0.45, 1.05, material(color), 0, 0.46, 0); box(carGroup, 1.26, 0.4, 0.94, material(color), -0.06, 0.86, 0);
