@@ -3,6 +3,7 @@ import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from './finishes.js';
 import { neighborhood } from './neighborhood.js';
+import { traffic } from './traffic.js';
 import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
@@ -208,6 +209,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const releaseSky = daylight(scene, renderer, lightProfile);
 
   neighborhood(tools, garden, batches.replace);
+  const street = traffic(tools, batches);
   let property;
   const ownership = new THREE.Group();
   const cursor = box(scene, 1.01, 0.025, 1.01, material('#d4c47f', { transparent:true, opacity:0.42, depthWrite:false }), 0,0.055,0); cursor.visible = false;
@@ -497,6 +499,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const settingsInUse = new Map();
   let syncChairs, syncForks;
   function syncService(reset) {
+    street.sync(game, reset);
     hearth.update(game, objects, reset);
     rinse.sync(game.staff, objects, game.supplies?.ware);
     stageReturns();
@@ -548,6 +551,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
     const time = game.elapsed + fraction;
+    street.draw(game, fraction);
     hearth.draw(time);
     drawWashers(fraction);
     rinse.draw(fraction);
@@ -1109,7 +1113,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     needsRender = false;
     dt = Math.min(dt, 0.1);
     if (game) animateService(dt * game.speed);
-    contacts.draw(actors, groundAt, chairs);
+    contacts.draw(actors, groundAt, chairs, street);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();

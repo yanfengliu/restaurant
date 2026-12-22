@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { brush, lawn } from './finishes.js';
 
-const top = 0.036, road = -0.082, sides = [-1, 1];
+export const road = -0.082;
+const top = 0.036, sides = [-1, 1];
 const TAU = Math.PI * 2;
 
 function flecks(ctx, rand, count) {

@@ -286,7 +286,8 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
     craft.oval(body, [0.015, 0.035, 0.035], bulb, x + 0.057, y, z, 8, 4);
   }
 
-  function fascia(body, { length, width, refrigerated: van }) {
+  function fascia(body, { length, width, refrigerated: van, indicators }) {
+    const signal = indicators || amber;
     for (const side of sides) {
       const x = length * side;
       slab(body, 0.214, 0.107, width * 2.01, 0.099, 0.021, van ? edge : silver,
@@ -317,18 +318,18 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
       if (van) {
         softBox(body, 0.094, 0.234, 0.291, 0.038, silver, length - 0.013, y, z);
         softBox(body, 0.05, 0.163, 0.224, 0.019, bulb, length + 0.02, y + 0.016, z);
-        box(body, 0.057, 0.044, 0.199, amber, length + 0.018, y - 0.073, z);
+        box(body, 0.057, 0.044, 0.199, signal, length + 0.018, y - 0.073, z);
         for (let i = -2; i <= 2; i++) box(body, 0.005, 0.14, 0.007, reflector, length + 0.046, y + 0.019, z + i * 0.039);
       } else {
         roundLight(body, length, y + 0.008, z);
-        softBox(body, 0.061, 0.049, 0.122, 0.02, amber, length + 0.002, 0.43, z);
+        softBox(body, 0.061, 0.049, 0.122, 0.02, signal, length + 0.002, 0.43, z);
       }
       const rz = sign * (width - 0.139), ry = van ? 0.619 : 0.616;
       softBox(body, 0.109, 0.301, 0.162, 0.043, black, -length + 0.019, ry, rz);
       softBox(body, 0.065, 0.263, 0.127, 0.028, ruby, -length - 0.016, ry, rz);
-      box(body, 0.047, 0.055, 0.114, amber, -length - 0.028, ry + 0.084, rz);
+      box(body, 0.047, 0.055, 0.114, signal, -length - 0.028, ry + 0.084, rz);
       box(body, 0.038, 0.036, 0.112, reflector, -length - 0.034, ry - 0.095, rz);
-      box(body, 0.023, 0.089, 0.082, amber, length - 0.204, y + 0.022, sign * width).rotation.y = PI / 2;
+      box(body, 0.023, 0.089, 0.082, signal, length - 0.204, y + 0.022, sign * width).rotation.y = PI / 2;
     }
     box(body, 0.043, 0.036, 0.368, silver, -length - 0.015, 0.711, 0);
     if (!van) {
@@ -452,7 +453,7 @@ export function vehicles({ addMesh, material, box, softBox, craft }) {
   return {
     compact: () => build({ length: 1.78, width: 0.804, high: 0.88, tint: citrus.color,
       axles: [-1.171, 1.127], radius: 0.289, tyre: 0.084, track: 0.69, refrigerated: false }),
-    van: () => build({ length: 2.05, width: 0.875, high: 0.975, tint: teal.color,
+    van: indicators => build({ indicators, length: 2.05, width: 0.875, high: 0.975, tint: teal.color,
       axles: [-1.313, 1.374], radius: 0.327, tyre: 0.096, track: 0.75, refrigerated: true }),
   };
 }

@@ -91,7 +91,9 @@ export function staticGeometry(scene) {
       });
       sets.push({ draws, roots });
     }
-    function sync() {
+    function sync(visible = true) {
+      layer.visible = visible;
+      if (!visible) return;
       for (const { draws, roots } of sets) {
         roots.forEach((item, index) => {
           item.updateWorldMatrix(true, false);

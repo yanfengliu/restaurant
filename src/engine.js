@@ -4,7 +4,8 @@ import { followPathXZ } from './simu/motion.ts';
 import { runSteps } from './simu/steps.ts';
 
 const STEP = 0.25;
-const DAY_SECONDS = 15;
+export const DAY_SECONDS = 15;
+export const INGREDIENT_DAYS = 10;
 const MONTH_SECONDS = 450;
 export const WASH_SECONDS = 4;
 const RACK_STATES = ['rackDirty', 'rackWashing', 'rackClean'];
@@ -145,7 +146,7 @@ export function createGame(mode = 'sandbox') {
 }
 
 function freshSupplies(day) {
-  return { stocks: [], ingredientBatches: Object.fromEntries(Object.keys(INGREDIENTS).map((id) => [id, 0])), ingredientNextDay: (Math.floor(day / 10) + 1) * 10, tablewareQueue: [], tablewareNextAt: null, ware: [], wareLedger: Object.fromEntries(Object.keys(TABLEWARE).map((id) => [id, { granted: 0, delivered: 0, broken: 0 }])) };
+  return { stocks: [], ingredientBatches: Object.fromEntries(Object.keys(INGREDIENTS).map((id) => [id, 0])), ingredientNextDay: (Math.floor(day / INGREDIENT_DAYS) + 1) * INGREDIENT_DAYS, tablewareQueue: [], tablewareNextAt: null, ware: [], wareLedger: Object.fromEntries(Object.keys(TABLEWARE).map((id) => [id, { granted: 0, delivered: 0, broken: 0 }])) };
 }
 
 function grantWare(game, type, state, links, delivered = false) {
@@ -382,7 +383,7 @@ export function getSupplies(game) {
     }
     return { id: object.id, capacity: ITEMS[object.type].capacity, used: usedStorage(game, object.id), reserved: reservedStorage(game, object.id), contents };
   }), deliveries: {
-    ingredient: { status: ingredientActive ? (plan.cost > game.cash || ingredientAccessReason ? 'blocked' : 'waiting') : 'idle', nextDay, remainingSeconds, progress: clamp(1 - remainingSeconds / (nextDay === 10 ? 135 : 150), 0, 1), nextCost: plan.cost, scheduledCost: ingredients.reduce((sum, row) => sum + row.scheduledCost, 0), blockedReason: plan.cost > game.cash ? 'Insufficient cash for the next delivery.' : ingredientAccessReason ?? game.supplies.ingredientBlockedReason ?? '' },
+    ingredient: { status: ingredientActive ? (plan.cost > game.cash || ingredientAccessReason ? 'blocked' : 'waiting') : 'idle', nextDay, remainingSeconds, progress: clamp(1 - remainingSeconds / ((nextDay === INGREDIENT_DAYS ? INGREDIENT_DAYS - 1 : INGREDIENT_DAYS) * DAY_SECONDS), 0, 1), nextCost: plan.cost, scheduledCost: ingredients.reduce((sum, row) => sum + row.scheduledCost, 0), blockedReason: plan.cost > game.cash ? 'Insufficient cash for the next delivery.' : ingredientAccessReason ?? game.supplies.ingredientBlockedReason ?? '' },
     tableware: { status: !queued ? 'idle' : wareBlocked ? 'blocked' : wareRemaining ? 'waiting' : 'due', nextDay: queued ? Math.floor((game.calendarSeconds + wareRemaining) / DAY_SECONDS) + 1 : null, remainingSeconds: wareRemaining, progress: queued ? clamp(1 - wareRemaining / 75, 0, 1) : 0, nextCost: 0, blockedReason: wareBlocked ? 'The delivery cabinet is inaccessible.' : '' },
   } };
 }
@@ -417,7 +418,7 @@ function updateDeliveries(game) {
       }
       event(game, `Ingredient delivery arrived: $${plan.cost}.`);
     }
-    game.supplies.ingredientNextDay += 10;
+    game.supplies.ingredientNextDay += INGREDIENT_DAYS;
   }
   if (game.supplies.tablewareQueue.length && game.elapsed >= game.supplies.tablewareNextAt) {
     const remaining = [];
@@ -1551,7 +1552,7 @@ function validateV2Save(game) {
   }
   if (!exactKeys(supplies.ingredientBatches, Object.keys(INGREDIENTS)) || !exactKeys(supplies.wareLedger, Object.keys(TABLEWARE))) fail('the supply catalog is incomplete or contains unknown types');
   for (const [ingredientId, quantity] of Object.entries(supplies.ingredientBatches)) if (!integer(quantity, 0, capacity(game, INGREDIENTS[ingredientId].storageKind))) fail('an ingredient batch exceeds compatible capacity');
-  if (!integer(supplies.ingredientNextDay, 10) || supplies.ingredientNextDay % 10 || supplies.ingredientNextDay !== (Math.floor(game.day / 10) + 1) * 10) fail('the next ingredient delivery calendar boundary is invalid');
+  if (!integer(supplies.ingredientNextDay, INGREDIENT_DAYS) || supplies.ingredientNextDay % INGREDIENT_DAYS || supplies.ingredientNextDay !== (Math.floor(game.day / INGREDIENT_DAYS) + 1) * INGREDIENT_DAYS) fail('the next ingredient delivery calendar boundary is invalid');
   const stockPairs = new Set(), queuePairs = new Set();
   for (const stock of supplies.stocks) {
     const store = objectById(game, stock?.storageId), ingredient = INGREDIENTS[stock?.ingredientId], pair = `${stock?.storageId}:${stock?.ingredientId}`;

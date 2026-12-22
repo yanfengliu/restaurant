@@ -308,9 +308,10 @@ export function ambientContacts(scene) {
       if (model.parent?.userData.data?.type === 'table') rest.push(model.getWorldPosition(new THREE.Vector3()));
     }
   }
-  function draw(actors, ground, chairs) {
-    resize(actors.length * 3 + rest.length + chairs.length * 5);
+  function draw(actors, ground, chairs, street) {
+    resize(actors.length * 3 + rest.length + chairs.length * 5 + 10);
     layer.count = 0;
+    street?.shade(mark);
     for (const group of actors) {
       const { feet, motion } = group.userData;
       const { x, y, z } = group.position;
