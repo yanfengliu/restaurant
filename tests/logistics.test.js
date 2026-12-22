@@ -23,6 +23,11 @@ const reload = (game) => deserialize(serialize(game));
 const position = ({ x, z }) => ({ x, z });
 const at = (game, x, z) => game.objects.find((object) => object.x === x && object.z === z);
 const destination = (actor) => position(actor.path.at(-1) ?? actor);
+const pastaOnly = () => {
+  const game = createGame();
+  for (const recipeId of ['burger', 'salad']) act(game, { type: 'TOGGLE_RECIPE', recipeId });
+  return game;
+};
 
 test('the starter keeps solid window runs, mounted art, one free entry and a private, usable washroom', () => {
   const game = reload(createGame());
@@ -170,6 +175,108 @@ test('dish returns follow actual aisle length after renovation and fill a partia
   tick(partial, 0.25);
   assert.equal(next.dishwasherId, second.id);
   assert.deepEqual(reload(partial), partial);
+});
+
+test('a pasta menu keeps its four bowls in circulation using a reachable sink', () => {
+  const game = pastaOnly(), bowls = game.supplies.ware.filter((unit) => unit.type === 'bowl');
+  assert.equal(bowls.length, 4);
+  assert.equal(getSupplies(game).warnings.length, 0);
+  until(game, () => bowls.some((unit) => unit.state === 'washing'));
+  const washed = bowls.find((unit) => unit.state === 'washing');
+  const fast = reload(game), remaining = (180 - game.elapsed) * 4;
+  act(fast, { type: 'SPEED', speed: 3 });
+  let reused = false;
+  for (let i = 0; i < remaining; i++) {
+    tick(game, 0.25); tick(fast, 1 / 12);
+    assert.ok(!bowls.some((unit) => unit.dishwasherId));
+    if (washed.state === 'guest') reused = true;
+  }
+  act(fast, { type: 'SPEED', speed: 1 });
+  assert.deepEqual(fast, game);
+  assert.ok(reused && game.stats.served > bowls.length, 'A washed bowl must return to another diner');
+  assert.deepEqual(reload(game), game);
+});
+
+test('a ticket from the previous menu can still complete a mixed wash batch', () => {
+  const game = createGame();
+  until(game, () => game.orders.length === 1);
+  assert.equal(game.orders[0].recipeId, 'burger');
+  for (const recipeId of ['burger', 'salad']) act(game, { type: 'TOGGLE_RECIPE', recipeId });
+  until(game, () => game.supplies.ware.some((unit) => unit.state === 'rackDirty'));
+  assert.deepEqual(getSupplies(game).warnings, []);
+  until(game, () => game.supplies.ware.some((unit) => unit.state === 'rackWashing'));
+  const batch = game.supplies.ware.filter((unit) => unit.state === 'rackWashing');
+  assert.deepEqual(batch.map((unit) => unit.type).sort(), ['bowl', 'bowl', 'bowl', 'bowl', 'plate']);
+  assert.deepEqual(reload(game), game);
+});
+
+test('a partial rack keeps its bowls until a fifth compatible dish arrives and joins the batch', () => {
+  const setup = pastaOnly();
+  act(setup, { type: 'REMOVE', id: at(setup, 16, 13).id });
+  const wall = place(setup, 'wall', 12, 7); // Block the only approach to the kitchen sink.
+  const loaded = (game) => game.supplies.ware.filter((unit) => unit.state === 'rackDirty');
+  until(setup, () => loaded(setup).length === 4, 150);
+  const game = reload(setup), bowls = loaded(game);
+  const claims = bowls.map((unit) => [unit.id, unit.dishwasherId, unit.returnStorageId]);
+  const warning = () => getSupplies(game).warnings.find((text) => text.includes('five dirty dishes'));
+  assert.match(warning(), /order 1 more bowl/i);
+  assert.ok(getStats(game).warnings.includes(warning()));
+  act(game, { type: 'REMOVE', id: wall.id });
+  tick(game, 5);
+  assert.deepEqual(loaded(game).map((unit) => [unit.id, unit.dishwasherId, unit.returnStorageId]), claims);
+  const purchase = (tablewareId, delta) => act(game, { type: 'TABLEWARE_ORDER', tablewareId, delta });
+  purchase('plate', 1);
+  assert.ok(warning(), 'A plate cannot serve pasta');
+  purchase('plate', -1);
+  purchase('bowl', 1);
+  assert.equal(warning(), undefined, 'Count compatible prepaid tableware');
+  purchase('bowl', -1);
+  assert.ok(warning());
+  purchase('bowl', 1);
+  tick(game, 60);
+  assert.equal(loaded(game).length, 4);
+  until(game, () => game.supplies.ware.filter((unit) => unit.state === 'rackWashing').length === 5);
+  assert.ok(bowls.every((unit) => unit.state === 'rackWashing'));
+  assert.equal(warning(), undefined);
+  tick(game, 4);
+  assert.ok(bowls.every((unit) => unit.state === 'rackClean'));
+  until(game, () => bowls.some((unit) => unit.state === 'carriedClean'));
+  assert.deepEqual(reload(game), game);
+});
+
+test('full storage warns only for missing scheduled menu stock and rebuilding restores the next delivery', () => {
+  const game = createGame();
+  for (const recipeId of ['salad', 'pasta']) act(game, { type: 'TOGGLE_RECIPE', recipeId });
+  const batch = (ingredientId, quantity) => act(game, { type: 'INGREDIENT_BATCH', ingredientId, quantity });
+  const tomato = () => getSupplies(game).ingredients.find((item) => item.id === 'tomato');
+  const warning = () => getSupplies(game).warnings.find((text) => text.includes('storage is full'));
+  // Flour comes before tomato in the catalog. Filling the shelf with flour on
+  // both deliveries leaves the burger menu without any tomato on day 20.
+  batch('flour', 24);
+  assert.equal(warning(), undefined);
+  until(game, () => !game.supplies.stocks.some((stock) => stock.ingredientId === 'tomato'), 285);
+  assert.ok(tomato().storageFree > 0);
+  assert.equal(warning(), undefined);
+  until(game, () => game.day === 20);
+  assert.equal(tomato().nextQuantity, 0);
+  assert.match(warning(), /Tomato.*add an accessible shelf/i);
+  assert.ok(getStats(game).warnings.includes(warning()));
+  const disabled = reload(game);
+  act(disabled, { type: 'TOGGLE_RECIPE', recipeId: 'burger' });
+  assert.deepEqual(getSupplies(disabled).warnings, []);
+  batch('tomato', 0);
+  assert.equal(warning(), undefined);
+  batch('tomato', 12);
+  assert.ok(warning());
+  batch('flour', 0);
+  place(game, 'shelf', 16, 7);
+  assert.equal(warning(), undefined);
+  assert.equal(tomato().nextQuantity, 12);
+  const served = game.stats.served;
+  until(game, () => game.day === 30, 150);
+  assert.ok(tomato().usable > 0);
+  until(game, () => game.stats.served > served);
+  assert.deepEqual(reload(game), game);
 });
 
 test('only one employee cleans and a reachable replacement takes over a blocked chore', () => {

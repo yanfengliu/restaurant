@@ -38,3 +38,12 @@ Across 64 matched seeds in 960-second starter shifts, median paid meals rose fro
 At f16fa07, frames 466 to 478 of the close replay lost the burger for 0.43 seconds. The scene moved the mesh into the world before the diner had finished the previous gesture. Sam's support point also stayed 26 mm below the plate base at release, inside the tabletop.
 
 The detachable part now follows the ceramic base until the actual lift. The waiter shifts to the near rim, with the palm 28 mm above the tabletop at release. At 60 Hz the two plate transfers moved 1.9 and 2.2 mm in a frame. The same close route, seen from both sides, retained the burger through withdrawal, reach and bite. Tests in tests/cuisine.test.js reproduce the full gesture transition. The service motion test checks the rim grip at four display rates. A cleared plate also keeps its last visible place setting instead of jumping to the middle of a dirty table.
+
+
+## 2026-12-22 — Small menus and partial dish racks
+
+A pasta-only service could put all four bowls into a five-dish rack. Without a compatible fifth order the cook then waited indefinitely for clean tableware. Open service now uses a reachable sink when the enabled menu, existing tickets and compatible prepaid dishes cannot fill a batch. The change preserves the five-dish automatic cycle and does not release dishes that are already loaded.
+
+A 960-second pasta-only run improved from 4 to 38 paid meals. The standard and nine-worker starters matched the preceding engine at every opening step through 25.50 seconds and at 15-second intervals through 960 seconds. The normal menu can also run out of a scheduled ingredient when other batches fill its storage. The inventory now identifies the missing item and recommends space or a batch change. Delivery quantities and catalog order remain the player's responsibility.
+
+The recovery tests in tests/logistics.test.js restore an open rack through a fifth compatible prepaid bowl, carry a prior menu ticket across a menu change and make room for tomatoes. Ordering a plate leaves the pasta shortage visible. Forecasts assume that queued tableware can be delivered. Mixed partial racks in different rooms can still need attention.

@@ -256,6 +256,54 @@ function ingredientDeliveryPlan(game) {
   return { allocations, cost: allocations.reduce((sum, stock) => sum + stock.quantity * INGREDIENTS[stock.ingredientId].unitPrice, 0) };
 }
 
+// A meal ordered before a menu change can still dirty its dish. Count each
+// physical unit once, including those carried to a machine or in its rack.
+function batchSupply(game, menu = availableMenu(game)) {
+  const types = new Set(menu.map((entry) => recipeById(entry.recipeId).tableware));
+  const pending = new Map();
+  let count = 0;
+  for (const order of game.orders) if (order.state === 'queued') {
+    const type = recipeById(order.recipeId).tableware;
+    if (order.funding === 'legacy-pending') count++; // Preparation grants this order its own dish.
+    else if (!types.has(type)) pending.set(type, (pending.get(type) ?? 0) + 1);
+  }
+  function include(type, quantity) {
+    if (types.has(type)) { count += quantity; return; }
+    const remaining = pending.get(type) ?? 0;
+    if (remaining) { count += Math.min(remaining, quantity); pending.set(type, Math.max(0, remaining - quantity)); }
+  }
+  for (const unit of game.supplies.ware) {
+    if (['order', 'carriedMeal', 'guest', 'dirty', 'carriedDirty', 'rackDirty'].includes(unit.state)) count++;
+    else include(unit.type, 1);
+  }
+  for (const order of game.supplies.tablewareQueue) include(order.tablewareId, order.quantity);
+  return { types, count };
+}
+
+function supplyWarnings(game, menu = availableMenu(game)) {
+  const shortages = { tableware: [], ingredients: [] };
+  if (game.supplies.ware.some((unit) => unit.state === 'rackDirty')) {
+    const { types, count } = batchSupply(game, menu);
+    const needed = ITEMS.dishwasher.washCapacity - count;
+    if (needed > 0) {
+      const choices = [...types].map((type) => TABLEWARE[type].name.toLowerCase() + (needed === 1 ? '' : 's'));
+      const action = choices.length ? `Order ${needed} more ${choices.join(' or ')} for this menu.` : 'Enable a recipe and order matching tableware.';
+      shortages.tableware.push(`The dishwasher needs five dirty dishes. ${action} Loaded dishes stay in the rack.`);
+    }
+  }
+  const needed = new Set(menu.flatMap((entry) => Object.keys(recipeById(entry.recipeId).ingredients)));
+  for (const id of needed) {
+    if (!game.supplies.ingredientBatches[id] || game.supplies.stocks.some((stock) => stock.ingredientId === id)) continue;
+    const { name, storageKind } = INGREDIENTS[id];
+    const stores = game.objects.filter((object) => ITEMS[object.type].storageKind === storageKind && reachable(game, ENTRY, object));
+    if (stores.length && stores.every((store) => freeStorage(game, store) === 0)) {
+      const storage = storageKind === 'shelf' ? 'shelf' : 'refrigerator';
+      shortages.ingredients.push(`${name} is out and storage is full. Add an accessible ${storage} and reduce competing batches.`);
+    }
+  }
+  return { shortages, warnings: [...shortages.tableware, ...shortages.ingredients] };
+}
+
 export function getSupplies(game) {
   const plan = ingredientDeliveryPlan(game);
   const ingredients = Object.entries(INGREDIENTS).map(([id, item]) => {
@@ -281,7 +329,7 @@ export function getSupplies(game) {
   const ingredientAccessReason = ingredients.find((row) => row.batchQuantity && !row.storageAvailable)?.blockedReason;
   const queued = game.supplies.tablewareQueue.length > 0, wareRemaining = queued ? Math.max(0, game.supplies.tablewareNextAt - game.elapsed) : 0;
   const wareBlocked = queued && wareRemaining === 0 && game.supplies.tablewareQueue.some((queue) => !reachable(game, ENTRY, objectById(game, queue.storageId)));
-  return { ingredients, tableware, dishwashers: game.objects.filter((object) => object.type === 'dishwasher').map((object) => dishwasherContents(game, object)), storage: game.objects.filter((object) => ITEMS[object.type].capacity).map((object) => {
+  return { ingredients, tableware, ...supplyWarnings(game), dishwashers: game.objects.filter((object) => object.type === 'dishwasher').map((object) => dishwasherContents(game, object)), storage: game.objects.filter((object) => ITEMS[object.type].capacity).map((object) => {
     const contents = game.supplies.stocks.filter((stock) => stock.storageId === object.id).map((stock) => ({ id: stock.ingredientId, quantity: stock.quantity }));
     for (const type of Object.keys(TABLEWARE)) {
       const quantity = game.supplies.ware.filter((ware) => ware.state === 'clean' && ware.storageId === object.id && ware.type === type).length;
@@ -806,13 +854,18 @@ function releaseAssignment(game, member) {
 function washPlan(game, member, location) {
   const { region, washRoutes } = layout(game);
   const area = region[cell(member)];
-  let selected;
+  let selected, handWash;
   for (const appliance of game.objects) {
     if (!['sink', 'dishwasher'].includes(appliance.type) || !reachable(game, member, appliance)) continue;
     let priority = 0;
     if (appliance.type === 'dishwasher') {
       const rack = dishwasherContents(game, appliance);
       if (rack.occupied + rack.inbound >= rack.capacity) continue;
+      // During service, wait for a reachable sink if this menu cannot fill
+      // the rack. Dishes already in the machine retain their reservations.
+      handWash ??= game.open && batchSupply(game).count < rack.capacity &&
+        game.objects.some((object) => object.type === 'sink' && reachable(game, member, object));
+      if (handWash) continue;
       priority = 1 + rack.dirty + rack.inbound;
     } else if (game.staff.some((other) => other.sinkId === appliance.id)) continue;
     if (selected && selected.priority > priority) continue;
@@ -1220,9 +1273,7 @@ export function getStats(game) {
   if (game.cash < 250) warnings.push('Cash is running low. Review menu prices and staffing costs.');
   if (recipeStatus.some((status) => status.enabled && status.canOrder && !status.canPrepare)) warnings.push('An enabled dish needs ingredients or clean tableware before cooking can start.');
   if (game.staff.some((member) => member.blocked)) warnings.push('An employee task is blocked. Clear access to the highlighted station.');
-  const dishwashers = game.objects.filter((object) => object.type === 'dishwasher').map((object) => dishwasherContents(game, object));
-  const futureDishes = game.supplies.ware.length + game.supplies.tablewareQueue.reduce((sum, queue) => sum + queue.quantity, 0);
-  if (dishwashers.some((machine) => machine.dirty && machine.batchNeeded) && futureDishes < ITEMS.dishwasher.washCapacity) warnings.push('The dishwasher waits for five dirty dishes. Order enough tableware for a full batch; loaded dishes stay in its rack.');
+  warnings.push(...supplyWarnings(game, recipes).warnings);
   const values = goalValues(game);
   return { ...game.stats, cash: game.cash, day: game.day, time: game.time, guests: game.guests.length, seats: seatCount,
     tables: game.objects.filter((object) => object.type === 'table').length, staff: game.staff.length, orders: game.orders.length,
