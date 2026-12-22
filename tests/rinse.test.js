@@ -105,3 +105,16 @@ test('the sponge reaches the plate and both transfers clear the steel rim at 120
   assert.ok(strokes >= 330);
   assert.ok(maxError < 0.005, 'the plate stays within 5 mm at either transfer, measured ' + maxError);
 });
+
+test('the opening shader pass sees a dark tap and room-lit foam before a dish arrives', t => {
+  const scene = new THREE.Scene(), bound = new Set();
+  const rinse = createRinse(scene, { bind: m => bound.add(m) });
+  t.after(rinse.dispose);
+  const meshes = [], visible = [];
+  scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+  scene.traverseVisible(o => { if (o.isMesh) visible.push(o); });
+  assert.equal(visible.length, 0);
+  assert.equal(meshes.length, 2);
+  assert.ok(meshes.some(o => o.isInstancedMesh));
+  assert.ok(meshes.every(o => bound.has(o.material)));
+});

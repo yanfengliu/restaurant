@@ -24,10 +24,12 @@ export function flow(progress, vessel) {
   };
 }
 
-export function createRinse(scene) {
+export function createRinse(scene, lights) {
   const water = new THREE.MeshStandardMaterial({ color: 0xaddfed, metalness: 0.13, roughness: 0.14,
     transparent: true, opacity: 0.76, depthWrite: false });
   const suds = new THREE.MeshStandardMaterial({ color: 0xe2f9f9, roughness: 0.21, metalness: 0.12 });
+  lights?.bind(water);
+  lights?.bind(suds);
   const drop = new THREE.SphereGeometry(1, 7, 5), jet = new THREE.CylinderGeometry(0.011, 0.008, 1, 8);
   const layers = [];
   const matrix = new THREE.Matrix4();
@@ -44,6 +46,9 @@ export function createRinse(scene) {
     return result;
   }
 
+  // Include a dormant tap and its instances in the opening shader pass.
+  // Loading the first foam shader during service can stall a whole turn.
+  layer().root.visible = false;
   let count = 0;
   function sync(staff, objects, ware) {
     count = 0;

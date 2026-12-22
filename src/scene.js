@@ -412,7 +412,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
   const contacts = ambientContacts(scene);
-  const rinse = createRinse(scene);
+  const rinse = createRinse(scene, lights);
   const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces });
   let actors = [], pedestrians = [];
   function makePerson(data, staff) {
