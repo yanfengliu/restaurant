@@ -215,25 +215,50 @@ function barrier(s, yaw, box) {
 }
 
 const turns = [0, 0.35, -0.35, 0.72, -0.72, 1.12, -1.12, 1.57, -1.57, 2.17, -2.17, 2.76, -2.76, pi];
+// A busser may be clear at the cut but walk between the dish and the
+// diner a moment later. Sweep the already planned aisle, including the
+// remainder of the current interpolated step. Nothing steers the actor.
+function projectWalk(person, from, routes) {
+  if (!person?.path?.length || person.blocked || person.exitBlocked) return;
+  let left = 2.6, x = from.x, z = from.z;
+  for (let i = -1; i < person.path.length && left > 0; ++i) {
+    const next = i < 0 ? person : person.path[i];
+    const dx = next.x + 0.5 - x, dz = next.z + 0.5 - z;
+    const span = Math.hypot(dx, dz);
+    if (span < 0.01) continue;
+    const k = 0.5 * Math.min(1, left / span);
+    routes.push({ x: x + k * dx, z: z + k * dz, y: 1.87,
+      dx: 0.23 + k * Math.abs(dx), dz: 0.23 + k * Math.abs(dz) });
+    x = next.x + 0.5; z = next.z + 0.5;
+    left -= span;
+  }
+}
+
 export function clearance(s, blocks, people, story, visit) {
   let best = Infinity, turn = 0;
-  const around = [];
+  const around = [], routes = [];
+  const table = story.kind === 'dine' || story.kind === 'wait';
   for (const [id, model] of people) {
     if (id === story.actor?.id || id === story.guest?.id) continue;
     const { x, z } = model.position;
-    if (Math.hypot(s.x - x, s.z - z) <= s.radius + 0.4) {
+    const distance = Math.hypot(s.x - x, s.z - z);
+    if (distance <= s.radius + 3) projectWalk(model.userData.data, model.position, routes);
+    if (distance <= s.radius + 0.4) {
       around.push({ x, z, y: model.userData.frame?.seated ? 1.42 : 1.92, dx: 0.24, dz: 0.24 });
     }
   }
   if (visit?.truck) around.push({ x: visit.truck.x, z: visit.truck.z, y: 2.3, dx: 2.18, dz: 0.89 });
   for (const angle of turns) {
     const yaw = s.yaw + angle;
-    let cost = Math.abs(angle);
+    // The reverse three-quarter view also leaves the food and face
+    // side by side. Looking down the table centreline stacks them.
+    let cost = table ? Math.min(Math.abs(angle), 0.32 + Math.abs(angle - 1.62)) : Math.abs(angle);
     for (const box of blocks) {
       if (story.subject?.id === box.id || story.table?.id === box.id) continue;
       if (barrier(s, yaw, box)) cost += box.wall ? 24 : 7;
     }
     for (const box of around) if (barrier(s, yaw, box)) cost += 5;
+    if (routes.some(box => barrier(s, yaw, box))) cost += 3.4;
     if (cost < best) { best = cost; turn = angle; }
     if (!cost) break;
   }

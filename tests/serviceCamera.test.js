@@ -164,3 +164,45 @@ test('receiving stays tied to the bill and avoids invented trips without schedul
     assert.equal(at.get(139).caption, accepted ? 'Back to the boulevard' : 'Returning the goods');
   }
 });
+
+test('the camera sees the first forkful past a busser crossing the aisle', () => {
+  for (const hz of [30, 120, 240]) {
+    const game = createGame();
+    tick(game, 47.5);
+    const { director, map, sample } = theatre(game);
+    const busser = game.staff.find(p => p.name === 'Jordan');
+    const diner = game.guests.find(p => p.name === 'Avery' && p.state === 'ordered');
+    const people = map();
+    let yaw, count = 0;
+    for (let i = 0; i <= 4 * hz; i++) {
+      if (i) tick(game, 1 / hz);
+      for (const actor of [...game.staff, ...game.guests]) {
+        const model = people.get(actor.id);
+        if (!model) continue;
+        const u = model.userData;
+        if (u.tick !== game.elapsed) {
+          u.tick = game.elapsed;
+          u.from = u.to || model.position;
+          u.to = { x: actor.x + 0.5, z: actor.z + 0.5 };
+          u.data = actor;
+        }
+        const t = game.accumulator * 4;
+        for (const k of ['x', 'z']) model.position[k] = (1 - t) * u.from[k] + t * u.to[k];
+      }
+      const lens = sample(null, people);
+      if (i < 2.4 * hz) continue;
+      assert.equal(director.story.guest, diner);
+      const ray = lens.position.clone().sub(director.focus);
+      const p = people.get(busser.id).position;
+      const x = p.x - director.focus.x, z = p.z - director.focus.z;
+      const u = Math.max(0, Math.min(1, (x * ray.x + z * ray.z) / (ray.x ** 2 + ray.z ** 2)));
+      const distance = Math.hypot(x - ray.x * u, z - ray.z * u);
+      assert.ok(distance > 0.36, 'blocked by ' + busser.name + ' at ' + (47.5 + i / hz));
+      const a = Math.atan2(ray.x, ray.z);
+      yaw ??= a;
+      assert.ok(Math.abs(a - yaw) < 1e-6, 'hold the angle while the busser passes');
+      count++;
+    }
+    assert.ok(count > hz);
+  }
+});
