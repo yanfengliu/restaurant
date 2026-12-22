@@ -31,11 +31,13 @@ test('the blade has a thin flat section, five open slots and a tang outside the 
   }
 });
 
-function shift(t, rate) {
+function shift(t, rate, startHeading) {
   const kit = workbench(t), scene = new THREE.Scene();
   const game = createGame();
-  tick(game, 7.5);
+  const pivot = startHeading !== undefined;
+  tick(game, pivot ? 9.75 : 7.5);
   const chef = game.staff[0], actor = createCharacter(chef, true, rate === 120), u = actor.userData;
+  if (pivot) actor.rotation.y = startHeading * Math.PI / 180;
   createUtensils(kit)(actor, true);
   u.stride = {};
   const data = game.objects.find(o => o.type === 'stove'), source = new THREE.Group();
@@ -55,7 +57,7 @@ function shift(t, rate) {
   t.after(() => { hearth.dispose(); u.disposeCharacter(); });
   const previous = {}, dt = 1 / rate, tip = new THREE.Vector3();
   let stamp, cooking = 0, carrying = 0, readyTicks = 0, step = 0, angle = 0, gap = 0, speed = 0;
-  for (let i = 0; i < 10.75 * rate; i++) {
+  for (let i = 0; i < (pivot ? 1.55 : 10.75) * rate; i++) {
     if (i) tick(game, dt);
     if (stamp !== game.elapsed) {
       stamp = game.elapsed;
@@ -81,7 +83,7 @@ function shift(t, rate) {
     for (const side of ['L', 'R']) {
       const hand = u.bones['hand' + side];
       const palm = palms[side] = u.palms[side].clone().applyMatrix4(hand.matrixWorld);
-      if (time > 9.7) {
+      if (previous[side] && time > 9.7) {
         const distance = previous[side].distanceTo(palm);
         if (ready) step = Math.max(step, distance);
         speed = Math.max(speed, rate * distance);
@@ -108,8 +110,13 @@ function shift(t, rate) {
       assert.ok(center.y > 0.1 + hotRing.y + 0.048);
     }
   }
-  assert.equal(readyTicks, 1);
-  assert.ok(cooking > rate * 6 && carrying > rate * 0.6);
+  if (pivot) {
+    assert.ok(cooking >= rate * 0.46, 'settled within 0.84 s of receiving the ticket');
+    assert.ok(speed < 4, 'no arm reversal during turn ' + speed);
+  } else {
+    assert.equal(readyTicks, 1);
+    assert.ok(cooking > rate * 6 && carrying > rate * 0.6);
+  }
   assert.ok(gap < 0.001, 'palm gap ' + gap);
   assert.ok(angle < 55, 'wrist bend ' + angle);
   assert.ok(step < 0.021, 'ready frame jump ' + step);
@@ -118,4 +125,8 @@ function shift(t, rate) {
 
 test('Alex closes the bun and steps back without snapping at the real ready tick', t => {
   for (const hz of [30, 120, 240]) shift(t, hz);
+});
+
+test('the chef faces the pan before lifting an arm, including after a half turn', t => {
+  for (const heading of [-70, 0, 20]) shift(t, 120, heading);
 });

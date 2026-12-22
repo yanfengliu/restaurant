@@ -98,7 +98,7 @@ function fillGeometry(food, remaining) {
 
 export function fryStation(source, parent, food, material) {
   const basket = source.getObjectByName('fry-basket');
-  const motion = { frying: true, grip: new V(), normal: new V(), fingers: new V() };
+  const motion = { frying: true, yaw: source.rotation.y + PI, grip: new V(), normal: new V(), fingers: new V() };
   const bubbles = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
     material('#ffe288', { roughness: 0.16, metalness: 0.17 }), 66);
   const cell = new THREE.Matrix4();

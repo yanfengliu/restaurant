@@ -676,8 +676,12 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
   if (motion.gesture === 'fry' || motion.gesture === 'cook') {
-    motion.workBlend = initial ? Number(Boolean(active))
-      : clamp((motion.workBlend || 0) + (active ? 2.48 : -2.86) * dt, 0, 1);
+    // Finish a large pivot before reaching for a hot handle. Solving for a
+    // target behind the shoulder can flip the arm partway through the blend.
+    const facing = service?.plating?.yaw;
+    const ready = active && (facing === undefined || Math.cos(group.rotation.y - facing) > 0.852);
+    motion.workBlend = initial ? Number(Boolean(ready))
+      : clamp((motion.workBlend || 0) + (ready ? 2.48 : -2.86) * dt, 0, 1);
     motion.actionWeight = smooth(motion.workBlend, 0, 1);
   } else {
     motion.workBlend = 0;
