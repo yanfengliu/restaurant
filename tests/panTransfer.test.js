@@ -112,3 +112,21 @@ test('dynamic stream lighting matches a fresh reconstruction through pause, retu
     }
   }
 });
+
+test('the first rolling wave starts at the actual food surface on the iron', t => {
+  for (const recipe of ['risotto', 'pasta']) {
+    const p = station(t, recipe, 0), mesh = p.dish.mesh;
+    const pos = mesh.geometry.attributes.position;
+    const change = 10 - 2.85 + 1.045;
+    function points(time) {
+      plateEntree(p, time);
+      p.ingredients.updateMatrixWorld();
+      return Array.from({ length: pos.count }, (_, i) =>
+        vector().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+    }
+    const before = points(change - 1e-7), after = points(change + 1e-7);
+    let jump = 0;
+    for (let i = 0; i < pos.count; i++) jump = Math.max(jump, before[i].distanceTo(after[i]));
+    assert.ok(jump < 0.00005, recipe + ' surface jump ' + jump * 1000 + ' mm');
+  }
+});

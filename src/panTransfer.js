@@ -61,6 +61,9 @@ function slide(p, pour, angle) {
   const across = offset.dot(cross), elevation = offset.y;
   const c = Math.cos(angle), s = Math.sin(angle);
   const { position } = mesh.geometry.attributes;
+  // Food already close to the rim still starts flat on the pan. Gather
+  // it toward the spill gradually as the very first wave rolls forward.
+  const release = smooth(pour, 0, 0.06);
   function stream(from, to, solid) {
     const travel = (solid ? 0.412 : 0.488) * pour;
     for (let i = from; i < to; i++) {
@@ -74,12 +77,12 @@ function slide(p, pour, angle) {
         position.setXYZ(i, plated[j], plated[j + 1], plated[j + 2]);
         continue;
       }
-      const bank = smooth(progress, 0.055, 0.176);
+      const bank = release * smooth(progress, 0.055, 0.176);
       const side = solid ? z : z * (1 - 0.55 * bank);
       const forward = Math.min(touch, progress) + (solid ? x - solid.cx : 0);
       const xEdge = Math.max(0, forward);
       const edge = Math.sqrt(xEdge * xEdge + side * side);
-      const rise = solid ? smooth(progress, 0.059, 0.134) : smooth(edge, 0.131, 0.179);
+      const rise = solid ? smooth(progress, 0.059, 0.134) : release * smooth(edge, 0.131, 0.179);
       const y = SKILLET.floorY + 0.00015 + 0.072 * rise + unit * pan[j + 1];
       const run = along + c * forward + s * y + 0.038 * drop;
       const high = elevation - s * forward + c * y;
