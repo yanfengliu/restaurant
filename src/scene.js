@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/render.ts';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
+import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
 import { createCuisine } from './cuisine.js';
@@ -23,7 +24,7 @@ const wareTypes=new Set('plate stemglass pan bowl cup glass'.split(' '));
 const dishTypes=new Set('burger salad pasta steak risotto chef-special fries'.split(' '));
 
 /** A self-contained, procedural restaurant world. Coordinates identify one-unit cells. */
-export function createScene(container, callbacks = {}) {
+export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#cee2d7');
   scene.fog = new THREE.Fog('#c3d8cd', 52, 82);
@@ -67,9 +68,9 @@ export function createScene(container, callbacks = {}) {
   }
   const palette = {
     cream: material('#f4e2be'), trim: material('#42534a'), wood: material('#aa653a'), lightwood: material('#cf9356'), darkwood: material('#633a29'),
-    red: material('#bd4731'), steel: material('#bcc5bd', { roughness: 0.39, metalness: 0.25 }), steelDark: material('#617470', { roughness: 0.39, metalness: 0.25 }),
-    black: material('#263238'), white: material('#fff7e2'), glass: material('#97d7d1', { transparent: true, opacity: 0.36, roughness: 0.18, depthWrite: false }),
-    leaf: material('#34755a'), leafLight: material('#88b450'), soil: material('#563723'), brass: material('#edb358', { roughness: 0.3, metalness: 0.4 }),
+    red: material('#bd4731'), steel: material('#d8e0df', { roughness: 0.29, metalness: 0.63 }), steelDark: material('#778680', { roughness: 0.34, metalness: 0.51 }),
+    black: material('#263238'), white: material('#fff7e2'), glass: material('#a6dad9', { transparent: true, opacity: 0.27, roughness: 0.105, depthWrite: false, envMapIntensity: 1.45 }),
+    leaf: material('#34755a'), leafLight: material('#88b450'), soil: material('#563723'), brass: material('#ffbb5c', { roughness: 0.24, metalness: 0.67 }),
     enamel: material('#286459'), deep: material('#123e3d'), sage: material('#599982'),
     brickDark: material('#904332'), masonryTrim: material('#49372f'), rust: material('#c66745'),
     bulb: material('#fff4d7', { emissive: '#ffc35d', emissiveIntensity: 1.3 }),
@@ -297,17 +298,7 @@ export function createScene(container, callbacks = {}) {
     return g;
   }
 
-  scene.add(new THREE.HemisphereLight('#fff5eb', '#edbb9d', 1.58));
-  const sun = new THREE.DirectionalLight('#ffe1b9', 2.09);
-  sun.position.set(-2, 28, -6);
-  sun.target.position.set(12, 0, 12);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 74 });
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.normalBias = 0.013; sun.shadow.bias = -0.000055; sun.shadow.radius = 3.8;
-  scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight('#c6e3ff', 0.81); fill.position.set(1, 8, 12); scene.add(fill);
+  const releaseSky = daylight(scene, renderer, lightProfile);
 
   const world = new THREE.Group();
   const grass = painted('herb-lawn', 512, lawn, { roughness: 1 });
@@ -1100,7 +1091,7 @@ export function createScene(container, callbacks = {}) {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();contacts.dispose();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();contacts.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

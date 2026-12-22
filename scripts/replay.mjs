@@ -1,4 +1,4 @@
-// node scripts/replay.mjs [--stills-only]
+// node scripts/replay.mjs [--stills-only | --study]
 // Optional tooling: Playwright and its FFmpeg installation. PLAYWRIGHT_PATH may
 // point to index.mjs. CHROME_PATH and FFMPEG_PATH may specify local executables.
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { createGame, deserialize, dispatch, serialize, tick } from '../src/engine.js';
 
-const { values } = parseArgs({ options: { 'stills-only': { type: 'boolean' } } });
+const { values } = parseArgs({ options: { 'stills-only': { type: 'boolean' }, study: { type: 'boolean' } } });
 const { chromium } = await import(process.env.PLAYWRIGHT_PATH
   ? pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href : 'playwright');
 const root = resolve(import.meta.dirname, '..');
@@ -317,6 +317,71 @@ async function film(name) {
   console.log(file, duration, 'seconds, normal speed');
 }
 
+// Isolate the worktop, one setting, the active cooker and their operators.
+// Use the exact scene factory and the live fixed-step engine under a different
+// sun direction. This is a material/contact check, not a saved game fixture.
+async function study(profile) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1, locale: 'en-US' });
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  const surface = url + 'material-study.html';
+  await page.route(surface, route => route.fulfill({
+    contentType: 'text/html', body: '<html><head><link rel="icon" href="data:,"></head><body style="margin:0"></body></html>',
+  }));
+  await page.goto(surface);
+  const model = await page.evaluateHandle(async profile => {
+    const { createScene } = await import('/src/scene.js');
+    const { createGame, tick } = await import('/src/engine.js');
+    const restaurant = createGame();
+    tick(restaurant, 11.5);
+    let camera;
+    const set = createScene(document.body, { onCameraChange: c => camera = c }, profile);
+    const keep = new Set(['table', 'chair', 'prep', 'stove', 'counter']);
+    const objects = restaurant.objects.filter(o => keep.has(o.type) && o.x < 11 && o.z < 11);
+    const visible = {
+      ...restaurant, objects, floors: restaurant.floors.filter(t => t.x > 5 && t.x < 12 && t.z < 13),
+      guests: [restaurant.guests[0]], staff: [restaurant.staff[0], restaurant.staff[1]],
+    };
+    set.update(visible);
+    set.pan(-3.26, -2.53); set.zoom(Math.log(6.1 / 1.59)); set.rotate(1.04);
+    set.draw(0);
+    return {
+      render(t) {
+        const advance = Math.round((t - restaurant.elapsed - restaurant.accumulator) * 60);
+        for (let i = 0; i < advance; i++) {
+          const last = restaurant.elapsed;
+          tick(restaurant, 1 / 60);
+          visible.elapsed = restaurant.elapsed;
+          visible.accumulator = restaurant.accumulator;
+          if (last !== restaurant.elapsed) set.update(visible, false);
+          set.draw(1 / 60);
+        }
+        return { t: restaurant.elapsed + restaurant.accumulator, camera,
+          stove: set.screenPosition(7, 7), table: set.screenPosition(9, 10) };
+      },
+      dispose() { set.dispose(); },
+    };
+  }, profile);
+  try {
+    const samples = [];
+    for (const t of [11.5, 11.75, 12]) {
+      const frame = await model.evaluate((model, t) => model.render(t), t);
+      assert.ok(Math.abs(frame.t - t) < 0.00001);
+      const file = 'study-' + profile + '-' + t.toFixed(2) + '.png';
+      const bytes = await page.screenshot({ path: join(out, file) });
+      await inspect(bytes);
+      samples.push({ file, ...frame, sha256: hash(bytes) });
+    }
+    assert.equal(new Set(samples.map(s => s.sha256)).size, samples.length, 'No motion in material test');
+    return samples;
+  } finally {
+    await model.evaluate(model => model.dispose());
+    await model.dispose();
+    await page.close();
+  }
+}
+
+
 try {
   server = await createServer({ root, cacheDir, configFile: false, envDir: false, logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, open: false } });
@@ -329,8 +394,15 @@ try {
   session = await browser.newBrowserCDPSession();
   report.browser = browser.version();
   checker = await browser.newPage();
-  for (const name of Object.keys(shots)) await stills(name);
-  if (!values['stills-only']) for (const name of ['room', 'pass']) await film(name);
+  if (values.study) {
+    const lunch = await study('lunch'), late = await study('late');
+    assert.deepEqual(lunch[0].camera, late[0].camera);
+    assert.notEqual(lunch[0].sha256, late[0].sha256, 'Lighting should differ');
+    report.study = { lunch, late };
+  } else {
+    for (const name of Object.keys(shots)) await stills(name);
+    if (!values['stills-only']) for (const name of ['room', 'pass']) await film(name);
+  }
   assert.equal(errors.length, 0, errors.join('\n'));
   assert.equal(source(), report.sourceSHA256, 'Source changed during replay');
   writeFileSync(join(out, 'manifest.json'), JSON.stringify(report, null, 2) + '\n');
