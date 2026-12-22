@@ -370,9 +370,13 @@ function serviceArms(group, heading, forward, distance, service) {
     const palmRight = new THREE.Vector3(0.25, 0.868, edge);
     let angle = 0, recover = 0;
     if (service) {
+      // Keep the working hand between the card and the fork. Shift the
+      // fingertips occasionally, lifting them over the folded linen.
+      const beat = clock * 0.94 + u.seed;
+      const shift = smooth(Math.cos(beat), 0.14, 0.97);
       const restTime = Math.sin(2.3 * clock + u.seed);
-      palmLeft.set(-0.19 - 0.016 * restTime, 0.894, edge + 0.018);
-      palmRight.set(0.20, 0.89 + 0.007 * (1 + wave), edge + 0.018 * restTime);
+      palmLeft.set(-0.19 - 0.007 * restTime, 0.896, edge + 0.018);
+      palmRight.set(0.19, 0.8955 + 0.007 * shift, edge + 0.013 * Math.sin(beat) * shift);
       if (action === 'sandwich' && service.meal) {
         // Widen the resting hands during the approach, before the first
         // grip can engage. Gather them again over the last empty plate.
@@ -427,6 +431,9 @@ function serviceArms(group, heading, forward, distance, service) {
     const normal = down.clone().lerp(left, angle).normalize();
     const dir = forward.clone(), offHand = forward.clone();
     const grip = m.hold;
+    // Clear the oak with the full sleeve before the hands close. Relax
+    // the elbows as the forearms rise, keeping the palm anchors fixed.
+    const flare = m.sandwich ? 0.442 * smooth(grip.grip, 0.04, 0.64) * (1 - smooth(grip.lift, 0, 0.46)) : 0;
     if (grip) {
       const reach = grip.grip;
       const orientation = heading.clone().multiply(grip.tilt);
@@ -434,12 +441,13 @@ function serviceArms(group, heading, forward, distance, service) {
       offHand.lerp(grip.left.direction.clone().applyQuaternion(orientation), reach).normalize();
       normal.lerp(grip.right.normal.clone().applyQuaternion(orientation), reach).normalize();
       dir.lerp(grip.right.direction.clone().applyQuaternion(orientation), reach).normalize();
-      m.elbows = grip.left.elbow * reach * (0.7 + 0.3 * grip.lift);
+      m.elbows = flare + grip.left.elbow * reach * (0.7 + 0.3 * grip.lift);
     }
     if (recover) supporting.applyAxisAngle(right, -recover);
     reach(group, 'L', m.seated, palmLeft, supporting, offHand, 'table');
-    if (grip) m.elbows = grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
+    if (grip) m.elbows = flare + grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
     if (m.fork) {
+      m.elbows = 0.42 * m.fork.take * (1 - smooth(m.fork.hold, 0, 0.6));
       normal.lerp(m.fork.normal.applyQuaternion(heading), m.fork.take).normalize();
       dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
     }
