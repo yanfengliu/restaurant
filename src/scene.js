@@ -5,6 +5,7 @@ import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from '.
 import { neighborhood } from './neighborhood.js';
 import { avenue } from './avenue.js';
 import { contactLight } from './contactLight.js';
+import { portraits } from './portraits.js';
 import { traffic } from './traffic.js';
 import { receiving } from './receiving.js';
 import { serviceCamera } from './serviceCamera.js';
@@ -65,6 +66,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   let width = 1, height = 1, disposed = false, needsRender = true, game = null, tool = null, rotation = 0;
   let hover = null, ghost = null, ghostType = null, floorSignature = '', landSignature = '';
   let hoveredId = null;
+  const faces = portraits(callbacks.createPortraitWorker, () => { needsRender = true; });
   const lights = roomLight(lightProfile);
   const batches = staticGeometry(scene, lights.layer);
   let furnishingsDirty = true, wallsDirty = true, suppliesDirty = true, appliancesDirty = true;
@@ -224,6 +226,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const blocks = avenue(scene, tools);
   const street = traffic(tools, batches);
   const delivery = receiving(scene, { ...tools, ingredientModel }, batches, lights, groundAt);
+  faces.prepare(delivery.actor);
   const roof = ceiling({ ...tools, clearChildren }, batches);
   let resetPorter = true, visit, roofDirty = true;
   let property;
@@ -252,6 +255,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         // supply sync after an actor is replaced or removed.
         for(const ware of [...node.userData.carried.children])node.userData.carried.remove(ware);
         node.traverse(part => { if (part.geometry && !geometries.has(part.geometry)) owned.add(part.geometry); });
+        faces.release(node);
         node.userData.disposeCharacter(); characters.delete(node);
       }
     });
@@ -416,8 +420,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     if (moved) { syncHoods(); syncGauges(); }
   }
-  function personModel(data,isStaff=true) {
-    const group=createCharacter(data,isStaff);characters.add(group);return group;
+  function personModel(data, isStaff = true) {
+    const group = createCharacter(data, isStaff);
+    characters.add(group);
+    return group;
   }
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
   const contacts = ambientContacts(scene);
@@ -426,6 +432,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   let actors = [], pedestrians = [];
   function makePerson(data, staff) {
     const group = personModel(data, staff);
+    faces.prepare(group);
     group.position.set(data.x + 0.5, personHeight(data, group), data.z + 0.5);
     utensils(group, staff);
     group.userData.stride = {};
@@ -1237,6 +1244,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         updateCamera(); refreshGeometry();
       }
     }
+    faces.frame(camera, canvas.height);
     indirect?.begin(camera);
     if (!warmed) {
       // Submit the full set of programs together. Even the currently
@@ -1299,7 +1307,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       return pixel;
     },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();indirect?.dispose();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();faces.dispose();indirect?.dispose();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

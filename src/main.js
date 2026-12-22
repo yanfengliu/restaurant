@@ -4,6 +4,7 @@ import { sign } from './hudArt.js';
 import { createGame, dispatch, tick, calendarInfo, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
 import { ITEMS, RECIPES, SCENARIOS, INGREDIENTS, TABLEWARE, TASK_GROUPS } from './catalog.js';
 import { createScene } from './scene.js';
+import PortraitWorker from './portraitWorker.js?worker&inline';
 
 const SAVE_KEY = 'corner-table.save.v1';
 const app = document.querySelector('#app');
@@ -144,6 +145,7 @@ app.innerHTML = `
 let scene;
 try {
   scene = createScene(document.querySelector('#scene'), {
+    createPortraitWorker: () => new PortraitWorker(),
     onTileClick: ({ x, z }) => {
       if (ui.modal) return;
       if (ui.tool?.type === 'HIRE') {

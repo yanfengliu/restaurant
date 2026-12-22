@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { dressCharacter, configureCharacterMaterial } from './wardrobe.js';
+import { configureCharacterMaterial } from './wardrobe.js';
+import { template, surfaceData, surfaceGeometry } from './characterSurface.js';
 import { bitePose } from './cutlery.js';
 import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
 import asset from './assets/character.json' with { type: 'json' };
@@ -15,78 +16,15 @@ const rest = asset.bones.map(bone => {
 });
 const names = Object.fromEntries(asset.bones.map((bone, i) => [bone.name, i]));
 
-// Split only material seams; skin positions, topology and weights stay authored.
-// Every actor owns its attributes, skeleton and material, including previews.
-const template = (() => {
-  const positions = [], normals = [], indices = [], skinIndex = [], skinWeight = [], slots = [], source = [], cache = new Map();
-  function append(part, vertex, material, partIndex) {
-    const key = `${partIndex}:${vertex}:${material}`;
-    if (cache.has(key)) return cache.get(key);
-    const index = positions.length / 3; cache.set(key, index);
-    positions.push(...part.positions.slice(vertex * 3, vertex * 3 + 3));
-    normals.push(...part.normals.slice(vertex * 3, vertex * 3 + 3));
-    skinIndex.push(...(partIndex === 0 ? asset.skinIndex.slice(vertex * 4, vertex * 4 + 4) : [part.bone, 0, 0, 0]));
-    skinWeight.push(...(partIndex === 0 ? asset.skinWeight.slice(vertex * 4, vertex * 4 + 4) : [1, 0, 0, 0]));
-    slots.push(material); source.push(partIndex === 0 ? vertex : -1);
-    return index;
-  }
-  for (let i = 0; i < asset.indices.length; i++) indices.push(append(asset, asset.indices[i], asset.materialSlots[Math.floor(i / 3)], 0));
-  asset.parts.forEach((part, i) => { for (const vertex of part.indices) indices.push(append(part, vertex, part.material, i + 1)); });
-  const shoes = slots.flatMap((slot, i) => asset.materials[slot].name === 'shoe' ? [i] : []);
-  return { positions, normals, indices, skinIndex, skinWeight, slots, source, shoes };
-})();
-
 export function appearanceKey(data, isStaff) {
   const skills = data.skills;
   return JSON.stringify([isStaff, isStaff ? null : data.id, data.name, skills?.cooking, skills?.speed, skills?.clumsiness]);
 }
 
-// A power grip for each hand, independent of the eyes and mouth. Bend a
-// finger along an arc of about 27 mm radius, carrying the thickness around
-// the knuckle rather than just shortening its end. The thumb opposes it.
-function grasp(outfit, side) {
-  const delta = new Float32Array(outfit.positions.length);
-  const bone = names['hand' + side];
-  for (let i = 0; i < outfit.skinIndex.length; i += 4) {
-    if (outfit.skinIndex[i] !== bone) continue;
-    const j = i * 0.75;
-    const x = Math.abs(outfit.positions[j]), y = outfit.positions[j + 1], z = outfit.positions[j + 2];
-    if (y > 0.78) continue;
-    if (x > 0.393) {
-      const t = smooth(0.78 - y, 0, 0.061);
-      delta[j] = (side === 'R' ? -1 : 1) * t * 0.031;
-      delta[j + 1] = t * 0.025;
-      delta[j + 2] = t * 0.035;
-    } else if (y < 0.739) {
-      const arc = 0.739 - y, r = 0.0275;
-      const thickness = z - 0.036;
-      const angle = arc / r;
-      delta[j] = (0.35 - x) * 0.204 * (side === 'R' ? 1 : -1) * smooth(arc, 0, 0.08);
-      delta[j + 1] = arc + Math.sin(angle) * (thickness - r);
-      delta[j + 2] = (r - thickness) * (1 - Math.cos(angle));
-    }
-  }
-  return new THREE.BufferAttribute(delta, 3);
-}
-
 export function createCharacter(data, isStaff = true, detail = false) {
   const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
   const seed = [...String(data.name || data.id || 'Guest')].reduce((sum, c) => sum + c.charCodeAt(0), 0);
-  const outfit = dressCharacter(template, data, isStaff, detail);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(outfit.positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(outfit.normals, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(outfit.colors, 3));
-  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(outfit.skinIndex, 4));
-  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(outfit.skinWeight, 4));
-  geometry.setAttribute('finish', new THREE.BufferAttribute(outfit.finish, 3));
-  geometry.setIndex(outfit.indices);
-  geometry.morphTargetsRelative = true;
-  geometry.morphAttributes.position = [
-    new THREE.Float32BufferAttribute(outfit.blink, 3),
-    new THREE.BufferAttribute(outfit.jaw, 3),
-    grasp(outfit, 'L'), grasp(outfit, 'R'),
-  ];
+  const geometry = surfaceGeometry(surfaceData(data, isStaff, detail));
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   configureCharacterMaterial(material);
   const mesh = new THREE.SkinnedMesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; body.add(mesh);

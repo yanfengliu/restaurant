@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { OrthographicCamera, PerspectiveCamera } from 'three';
+import { createCharacter, updateCharacter } from '../src/characters.js';
+import { portraits } from '../src/portraits.js';
+import { surfaceData } from '../src/characterSurface.js';
+
+function studio(t) {
+  const requests = [], people = [];
+  let renders = 0, stops = 0;
+  const worker = { postMessage: request => requests.push(structuredClone(request)), terminate: () => stops++ };
+  function send(i) {
+    const { id, person, staff } = requests[i];
+    const surface = surfaceData(person, staff, true);
+    const data = structuredClone({ id, surface }, { transfer: Object.values(surface).map(a => a.buffer) });
+    assert.equal(surface.position.length, 0);
+    worker.onmessage({ data });
+  }
+  const session = portraits(() => worker, () => renders++);
+  function add(name) {
+    const person = createCharacter({ id: 'guest-99', name, path: [], bill: 71 }, false);
+    people.push(person);
+    updateCharacter(person, { snap: true, seated: true, support: () => 0.1 });
+    session.prepare(person);
+    return person;
+  }
+  t.after(() => {
+    session.dispose();
+    for (const p of people) p.userData.disposeCharacter();
+  });
+  return { session, requests, worker, add, send, renders: () => renders, stops: () => stops };
+}
+
+function lens() {
+  const camera = new PerspectiveCamera(38, 16 / 9, 0.041, 112);
+  camera.position.set(0, 1.1, 3);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+test('a late surface cannot repaint another customer who reused a save id', t => {
+  const { session, add, send, requests, renders } = studio(t);
+  const camera = lens(), previous = add('A');
+  session.frame(camera, 1080);
+  session.release(previous);
+  const current = add('B');
+  session.prepare(current);
+  session.frame(camera, 1080);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(Object.keys(requests[1].person).sort(), ['id', 'name', 'skills']);
+  const mesh = current.userData.mesh, original = mesh.geometry;
+  const pose = mesh.skeleton, expression = mesh.morphTargetInfluences;
+  send(0);
+  session.frame(camera, 1080);
+  assert.equal(renders(), 0);
+  assert.equal(mesh.geometry, original);
+  send(1);
+  assert.equal(renders(), 1);
+  session.frame(camera, 1080);
+  assert.ok(mesh.geometry.index.count > original.index.count);
+  assert.equal(mesh.skeleton, pose);
+  assert.equal(mesh.morphTargetInfluences, expression);
+  let releases = 0;
+  mesh.geometry.addEventListener('dispose', () => releases++);
+  session.release(current);
+  session.release(current);
+  assert.equal(releases, 1);
+  assert.equal(mesh.geometry, original);
+});
+
+test('the two face sizes have separate focus thresholds on both cameras', t => {
+  const { session, add, send, renders } = studio(t);
+  const close = lens(), guest = add('A');
+  const { mesh } = guest.userData, low = mesh.geometry;
+  const desk = new OrthographicCamera(-10, 10, 6, -6, 0.1, 160);
+  desk.position.z = 42;
+  desk.updateMatrixWorld();
+  session.frame(desk, 1080);
+  send(0);
+  assert.equal(renders(), 0);
+  for (const [zoom, detailed] of [[2.2, false], [3, true], [2.2, true], [1.9, false]]) {
+    desk.zoom = zoom;
+    desk.updateProjectionMatrix();
+    session.frame(desk, 1080);
+    assert.equal(mesh.geometry !== low, detailed);
+  }
+  session.frame(close, 1080);
+  assert.notEqual(mesh.geometry, low);
+  close.position.x = 14;
+  close.updateMatrixWorld();
+  session.frame(close, 1080);
+  assert.equal(mesh.geometry, low);
+});
+
+test('worker failure retains the compact animated mesh and teardown is repeatable', t => {
+  const { worker, session, add, send, stops, requests } = studio(t);
+  const { mesh } = add('A').userData;
+  const original = mesh.geometry;
+  worker.onerror();
+  add('B');
+  send(0);
+  session.frame(lens(), 1080);
+  assert.equal(mesh.geometry, original);
+  assert.equal(requests.length, 1);
+  session.dispose();
+  assert.equal(stops(), 1);
+});
