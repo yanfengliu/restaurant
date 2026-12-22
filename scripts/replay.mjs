@@ -388,7 +388,7 @@ async function study(profile) {
       guests: [restaurant.guests[0]], staff: [restaurant.staff[0], restaurant.staff[1]],
     };
     set.update(visible);
-    set.pan(-3.26, -2.53); set.zoom(Math.log(6.1 / 1.59)); set.rotate(1.04);
+    set.pan(-3.26, -2.53); set.zoom(Math.log(6.1 / camera.zoom)); set.rotate(0.33 - camera.azimuth);
     set.draw(0);
     return {
       render(t) {

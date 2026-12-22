@@ -49,8 +49,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   container.appendChild(renderer.domElement);
 
   const camera = new THREE.OrthographicCamera(-20, 20, 15, -15, 0.1, 160);
-  const home = { azimuth: -0.71, pitch: 0.69, zoom: 1.59 };
-  const target = new THREE.Vector3(12, 0.81, 11.5);
+  const home = { azimuth: -0.601, pitch: 0.528, zoom: 2.05, height: 1.14 };
+  const target = new THREE.Vector3(12, home.height, 11.5);
   let azimuth = home.azimuth, elevation = home.pitch, zoomLevel = home.zoom, view = 'isometric', wallMode = 'cutaway';
   let following = null, autoFrame = true;
   let width = 1, height = 1, disposed = false, needsRender = true, game = null, tool = null, rotation = 0;
@@ -1013,12 +1013,18 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     callbacks.onFollowChange?.(following);
   }
+  function framingZoom() {
+    // Keep the nearest corner above the controls even on short laptops.
+    const safe = clamp((height - 172) / height, 0.47, 0.79);
+    const fit = view === 'top' ? safe * 1.62 : Math.min(home.zoom, safe * 2.61);
+    return Math.min(fit, 1.36 * width / height);
+  }
   function frameRoom() {
     follow(null);
-    target.set(12, 0.81, 11.5);
+    target.set(12, home.height, 11.5);
     view = 'isometric'; wallMode = 'cutaway'; autoFrame = true;
     azimuth = home.azimuth; elevation = home.pitch;
-    zoomLevel = Math.min(home.zoom, 1.36 * width / height);
+    zoomLevel = framingZoom();
     updateCamera(); updateHoverVisual();
   }
   function updateCamera() {
@@ -1054,7 +1060,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function resize() {
     ({ width, height } = resizeViewport(renderer, container, false));
-    if (autoFrame) zoomLevel = Math.min(home.zoom, 1.36 * width / height);
+    if (autoFrame) zoomLevel = framingZoom();
     updateCamera();
   }
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
@@ -1155,7 +1161,11 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     },
     setTool(nextTool) { if (following && nextTool) follow(null); onCancel();tool=nextTool;if (property) property.visible=Boolean(tool);rebuildGhost();canvas.style.cursor=tool?'crosshair':'default';updateHoverVisual(); },
     setRotation(value) { rotation=Number(value)||0;updateHoverVisual(); },
-    setView(nextView) { view=['top','decor','hygiene'].includes(nextView)?nextView:'isometric';floorSignature='';syncFloors();updateCamera(); },
+    setView(nextView) {
+      view = ['top', 'decor', 'hygiene'].includes(nextView) ? nextView : 'isometric';
+      if (autoFrame) zoomLevel = framingZoom();
+      floorSignature = ''; syncFloors(); updateCamera();
+    },
     setWallMode(nextMode){wallMode=['full','cutaway','low'].includes(nextMode)?nextMode:'full';updateCamera();updateHoverVisual();},
     pan(dx,dz){if(following)follow(null);target.x=clamp(target.x+(Number(dx)||0),-4,28);target.z=clamp(target.z+(Number(dz)||0),-4,28);updateCamera();},
     rotate(delta) { azimuth+=Number(delta)||0;updateCamera(); },

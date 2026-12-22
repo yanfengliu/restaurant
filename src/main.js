@@ -1,4 +1,6 @@
 import './style.css';
+import './hud.css';
+import { sign } from './hudArt.js';
 import { createGame, dispatch, tick, calendarInfo, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
 import { ITEMS, RECIPES, SCENARIOS, INGREDIENTS, TABLEWARE, TASK_GROUPS } from './catalog.js';
 import { createScene } from './scene.js';
@@ -45,7 +47,7 @@ const iconPaths = {
   calendar: '<path d="M3 5h18v16H3ZM3 10h18M7 2v6M17 2v6M7 14h2M14 14h2M7 18h2"/>',
 };
 const icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.table}</svg>`;
-const ui = { panel: null, ingredientsOpen: false, inventoryOpen: false, ingredientStorage: 'shelf', staffTab: 'priorities', recipeId: null, category: 'construction', tool: null, rotation: 0, selected: null, hover: null, view: 'isometric', wallMode: 'cutaway', following: null, azimuth: -0.71, dirty: true, modal: null, lastSpeed: 1 };
+const ui = { panel: null, ingredientsOpen: false, inventoryOpen: false, ingredientStorage: 'shelf', staffTab: 'priorities', recipeId: null, category: 'construction', tool: null, rotation: 0, selected: null, hover: null, view: 'isometric', wallMode: 'cutaway', following: null, azimuth: -0.601, dirty: true, modal: null, lastSpeed: 1 };
 const panKeys = new Set();
 let game;
 let savedAt = 0;
@@ -65,26 +67,48 @@ app.innerHTML = `
   <main id="game" aria-label="Corner Table restaurant management game">
     <div id="scene" aria-label="3D restaurant. WASD, Shift-drag or middle-drag to pan, right-drag to orbit, scroll to zoom, click an object to inspect it."></div>
     <header class="topbar">
-      <div class="top-stats" role="status" aria-label="Restaurant statistics">
-        <button class="stat stat-button reputation-button" data-action="panel" data-panel="goals" title="Guest rating and objectives"><span id="rating" class="reputation-stars" role="img"></span><small>Rating</small></button>
-        <div class="stat cash-stat" title="Available funds">${icon('coin')}<strong id="cash"></strong><small>Funds</small></div>
-        <div class="stat visitor-stat" title="Guests currently visiting">${icon('staff')}<strong id="guest-count"></strong></div>
-        <button class="stat stat-button hygiene-stat" data-action="panel" data-panel="staff" title="Restaurant hygiene">${icon('clean')}<strong id="hygiene"></strong><small>Hygiene</small></button>
+      <div class="restaurant">
+        <div class="nameplate enamel">
+          ${sign('corner')}
+          <div class="restaurant-heading">
+            <button id="restaurant-name" data-action="rename" title="Rename restaurant"></button>
+            <button class="reputation-button" data-action="panel" data-panel="goals" title="Guest rating and objectives">
+              <span id="rating" class="reputation-stars" role="img"></span><strong id="score"></strong>
+            </button>
+            <span id="restaurant-subtitle" class="sr-only"></span>
+          </div>
+          <button id="open-button" data-action="open" class="status-toggle"><i></i><span></span></button>
+        </div>
+        <div class="top-stats" role="status" aria-label="Restaurant statistics">
+          <button class="stat cash-stat" data-action="panel" data-panel="finance" title="View finances">${icon('coin')}<small>Funds</small><strong id="cash"></strong></button>
+          <div class="stat visitor-stat" title="Guests currently visiting">${icon('staff')}<small>Guests</small><strong id="guest-count"></strong></div>
+          <button class="stat hygiene-stat" data-action="panel" data-panel="staff" title="Set cleaning priorities">${icon('clean')}<small>Hygiene</small><strong id="hygiene"></strong></button>
+        </div>
       </div>
-      <div class="date-group">${icon('calendar')}<strong id="day"></strong></div>
-      <div class="restaurant-heading"><button id="restaurant-name" data-action="rename" title="Rename restaurant"></button><span id="restaurant-subtitle"></span></div>
-      <div class="time-controls" aria-label="Simulation speed"><button class="icon-button pause-button" data-action="pause" title="Pause or resume (Space)" aria-label="Pause or resume">${icon('pause')}</button>${[1, 2, 3].map((speed) => `<button class="speed-button" data-action="speed" data-speed="${speed}" aria-label="${speed} times speed">${speed}×</button>`).join('')}</div>
-      <button class="icon-button help-button" data-action="help" title="How to play (?)" aria-label="How to play">${icon('help')}</button>
-      <button class="icon-button" data-action="toggle-inventory" title="Inventory" aria-label="Inventory">${icon('inventory')}</button>
+      <div class="session">
+        <div class="clock-tray enamel">
+          <div class="date-group">${icon('calendar')}<strong id="day"></strong></div>
+          <div class="time-controls" aria-label="Simulation speed">
+            <button class="icon-button pause-button" data-action="pause" title="Pause or resume (Space)" aria-label="Pause or resume"></button>
+            ${[1, 2, 3].map((speed) => `<button class="speed-button" data-action="speed" data-speed="${speed}" aria-label="${speed} times speed">${speed}×</button>`).join('')}
+          </div>
+        </div>
+        <div class="session-controls enamel">
+          <button class="icon-button" data-action="toggle-inventory" title="Inventory" aria-label="Inventory">${icon('inventory')}</button>
+          <button class="icon-button" data-action="save" title="Save restaurant" aria-label="Save restaurant">${icon('save')}</button>
+          <button class="icon-button help-button" data-action="help" title="How to play (?)" aria-label="How to play">${icon('help')}</button>
+          <button class="icon-button" data-action="settings" title="Save, load, or start a new restaurant" aria-label="Game settings">${icon('settings')}</button>
+        </div>
+        <span id="service-label" role="status" hidden>Paused</span>
+      </div>
     </header>
-    <div class="venue-bar"><button id="open-button" data-action="open" class="status-toggle"></button><span id="service-label"></span></div>
     <aside id="construction-hint" class="construction-hint" role="status" hidden></aside>
     <section id="panel" class="panel" aria-label="Management panel" hidden></section>
     <section id="ingredients-panel" class="supply-window ingredients-panel" aria-label="Ingredients" hidden></section>
     <aside id="inventory-panel" class="supply-window inventory-panel" aria-label="Inventory" hidden></aside>
     <aside id="inspector" class="inspector" aria-label="Selected item" hidden></aside>
     <div id="tool-banner" class="tool-banner" hidden></div>
-    <div class="camera-tools" aria-label="Camera controls">
+    <div class="camera-tools enamel" aria-label="Camera controls">
       <button class="icon-button" data-action="frame-room" title="Center restaurant (Home)" aria-label="Center restaurant">${icon('focus')}</button>
       <button class="icon-button" data-action="rotate-camera" data-direction="-1" title="Rotate camera left (Q)" aria-label="Rotate camera left">${icon('rotate', 'flip')}</button>
       <button class="icon-button" data-action="view" title="Toggle overhead camera" aria-label="Toggle overhead camera">${icon('eye')}</button>
@@ -95,12 +119,11 @@ app.innerHTML = `
       <button class="icon-button" data-action="zoom" data-direction="-1" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button>
     </div>
     <footer class="bottom-bar">
-      <nav class="management-nav" aria-label="Manage restaurant">
-        ${[['build', 'Build', 'B'], ['menu', 'Menu', 'M'], ['ingredients', 'Ingredients', ''], ['tableware', 'Tableware', ''], ['staff', 'Staff', ''], ['finance', 'Finances', ''], ['goals', 'Goals', '']].map(([key, label, shortcut]) => `<button data-action="${key === 'ingredients' ? 'toggle-ingredients' : 'panel'}" data-panel="${key}" class="nav-button" title="${label}${shortcut ? ` (${shortcut})` : ''}">${icon(key)}<span>${label}</span>${shortcut ? `<kbd>${shortcut}</kbd>` : ''}</button>`).join('')}
+      <nav class="management-nav enamel" aria-label="Manage restaurant">
+        ${[['build', 'Build', 'B'], ['menu', 'Menu', 'M'], ['ingredients', 'Ingredients', ''], ['tableware', 'Tableware', ''], ['staff', 'Staff', ''], ['finance', 'Finances', ''], ['goals', 'Goals', '']].map(([key, label, shortcut]) => `<button data-action="${key === 'ingredients' ? 'toggle-ingredients' : 'panel'}" data-panel="${key}" class="nav-button" title="${label}${shortcut ? ` (${shortcut})` : ''}">${sign(key)}<span>${label}</span></button>`).join('')}
       </nav>
-      <div class="session-controls"><button class="icon-button" data-action="save" title="Save restaurant" aria-label="Save restaurant">${icon('save')}</button><button class="icon-button" data-action="settings" title="Save, load, or start a new restaurant" aria-label="Game settings">${icon('settings')}</button></div>
     </footer>
-    <div class="view-caption"><span id="view-label">Isometric view</span><span class="caption-separator">·</span><span id="hover-label">WASD / Shift-drag to pan · Right-drag to orbit · Scroll to zoom</span></div>
+    <div class="view-caption"><span id="view-label">Isometric view</span><span id="hover-label"></span></div>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <div id="modal" class="modal-backdrop" hidden></div>
   </main>`;
@@ -157,7 +180,7 @@ try {
     onHover: (tile) => {
       ui.hover = tile;
       const object = game.objects.find((item) => item.id === tile?.objectId);
-      document.querySelector('#hover-label').textContent = tile && ui.tool?.type === 'MOVE' ? `Tile ${tile.x}, ${tile.z} · Click to move here` : object ? `${ITEMS[object.type]?.name || object.type} · Click to inspect` : tile && ui.tool ? `Tile ${tile.x}, ${tile.z} · Click or drag to build` : 'WASD / Shift-drag to pan · Right-drag to orbit · Scroll to zoom';
+      document.querySelector('#hover-label').textContent = tile && ui.tool?.type === 'MOVE' ? `Tile ${tile.x}, ${tile.z} · Click to move here` : object ? `${ITEMS[object.type]?.name || object.type} · Click to inspect` : tile && ui.tool ? `Tile ${tile.x}, ${tile.z} · Click or drag to build` : '';
     },
   });
   scene.update(game);
@@ -447,29 +470,41 @@ function renderReputation(value) {
   const rating = document.querySelector('#rating');
   if (rating.dataset.value === value.toFixed(2)) return;
   rating.dataset.value = value.toFixed(2);
+  document.querySelector('#score').textContent = value.toFixed(1);
   rating.setAttribute('aria-label', `Guest rating ${value.toFixed(1)} out of 5`);
   rating.innerHTML = Array.from({ length: 5 }, (_, index) => `<span class="reputation-star"><span>★</span><i style="width:${Math.max(0, Math.min(1, value - index)) * 100}%">★</i></span>`).join('');
 }
 
+function show(id, value) {
+  const element = document.getElementById(id);
+  if (element.textContent !== value) element.textContent = value;
+}
+
 function render() {
-  document.querySelector('#restaurant-name').textContent = game.name || 'The Corner Table';
-  document.querySelector('#cash').textContent = number(game.cash);
+  show('restaurant-name', game.name || 'The Corner Table');
+  show('cash', money(game.cash));
   document.querySelector('#cash').classList.toggle('negative', game.cash < 0);
   renderReputation(game.stats.rating);
-  document.querySelector('#hygiene').textContent = `${Math.round(game.stats.cleanliness ?? 100)}%`;
-  document.querySelector('#day').textContent = calendarInfo(game).label;
+  show('hygiene', `${Math.round(game.stats.cleanliness ?? 100)}%`);
+  show('day', calendarInfo(game).label);
   const open = document.querySelector('#open-button');
-  open.innerHTML = `<i class="${game.open ? 'open' : ''}"></i>${game.open ? 'OPEN FOR BUSINESS' : 'CLOSED'}<span>${game.open ? 'Close' : 'Open'}</span>`;
-  document.querySelector('#guest-count').textContent = `${game.guests.length}`;
-  document.querySelector('#service-label').textContent = game.speed === 0 ? 'PAUSED' : game.open ? 'SERVICE IN PROGRESS' : 'TIME TO MAKE IT YOURS';
-  document.querySelector('#service-label').classList.toggle('paused', game.speed === 0);
-  document.querySelector('#restaurant-subtitle').textContent = game.scenario?.title ? `${game.scenario.title} · ${game.scenario.id === 'sandbox' ? 'Free play' : game.scenario.complete ? 'Challenge complete' : 'Challenge in progress'}` : 'A little place. A big possibility.';
+  if (open.dataset.state !== String(game.open)) {
+    open.dataset.state = String(game.open);
+    open.title = game.open ? 'Close to new guests' : 'Open to new guests';
+    open.setAttribute('aria-label', open.title);
+    open.querySelector('span').textContent = game.open ? 'Open' : 'Closed';
+  }
+  show('guest-count', String(game.guests.length));
+  document.querySelector('#service-label').hidden = game.speed !== 0;
+  show('restaurant-subtitle', game.scenario?.title ? `${game.scenario.title} · ${game.scenario.id === 'sandbox' ? 'Free play' : game.scenario.complete ? 'Challenge complete' : 'Challenge in progress'}` : '');
   for (const button of document.querySelectorAll('.nav-button')) button.classList.toggle('active', button.dataset.panel === 'ingredients' ? ui.ingredientsOpen : button.dataset.panel === ui.panel);
   for (const button of document.querySelectorAll('.speed-button')) button.classList.toggle('active', Number(button.dataset.speed) === game.speed);
   const pause = document.querySelector('.pause-button');
-  pause.innerHTML = icon(game.speed === 0 ? 'play' : 'pause');
-  pause.classList.toggle('active', game.speed === 0);
-  document.querySelector('#view-label').textContent = ui.view === 'top' ? 'Floor plan' : 'Isometric view';
+  if (pause.dataset.paused !== String(game.speed === 0)) {
+    pause.dataset.paused = String(game.speed === 0);
+    pause.innerHTML = icon(game.speed === 0 ? 'play' : 'pause');
+    pause.classList.toggle('active', game.speed === 0);
+  }
   if (ui.dirty) {
     renderPanel();
     renderInspector();
