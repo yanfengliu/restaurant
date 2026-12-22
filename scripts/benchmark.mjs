@@ -14,7 +14,7 @@ const { values } = parseArgs({ options: {
   width: { type: 'string', default: '1920' }, height: { type: 'string', default: '1080' },
   seconds: { type: 'string', default: '15' }, speed: { type: 'string', default: '3' },
   save: { type: 'string' }, capped: { type: 'boolean' }, dist: { type: 'string', default: 'dist' },
-  'gpu-time': { type: 'boolean' },
+  'gpu-time': { type: 'boolean' }, watch: { type: 'boolean' },
 } });
 const width = Number(values.width), height = Number(values.height), duration = Number(values.seconds) * 1000;
 if (![width, height, duration].every(n => Number.isSafeInteger(n) && n > 0) || !['1', '2', '3'].includes(values.speed)) {
@@ -251,6 +251,10 @@ try {
     const { firstSubmissionMs, firstUsableFrameMs } = window.cornerBenchmark;
     return { firstSubmissionMs: +firstSubmissionMs.toFixed(2), firstUsableFrameMs: +firstUsableFrameMs.toFixed(2) };
   });
+  if (values.watch) {
+    await page.keyboard.press('v');
+    await page.locator('#live-controls').waitFor({ timeout: 6000 });
+  }
   await page.locator('[data-speed="' + values.speed + '"]').click();
   await page.locator('.active[data-speed="' + values.speed + '"]').waitFor({ timeout: 3000 });
   await page.mouse.move(0, 0);
@@ -269,6 +273,10 @@ try {
   const { calls, intervals, renderedFrames, elapsed, ...hardware } = await page.evaluate(() => window.cornerBenchmark.inspect());
   const gpu = values['gpu-time'] ? await page.evaluate(() => window.cornerBenchmark.gpuTime()) : { status: 'disabled' };
   const motion = await page.evaluate(() => window.cornerBenchmark.motion());
+  if (values.watch) {
+    await page.keyboard.press('v');
+    await page.locator('#live-controls').waitFor({ state: 'hidden', timeout: 3000 });
+  }
   if (!await page.locator('.session-controls [data-action="save"]').isVisible()) {
     await page.locator('[data-action="settings"]').click();
   }
@@ -283,6 +291,7 @@ try {
       logicalCPUs: processors.length, ramBytes: totalmem(), node: process.version },
     indexSHA256: sha256(readFileSync(resolve(values.dist, 'index.html'))), saveSHA256: sha256(save),
     browser: browser.version(), ...hardware, capped: Boolean(values.capped), speed: +values.speed,
+    camera: values.watch ? 'watch' : 'room',
     ...startup, warmupMs, guests: [+initial, +final], frames: stats.intervals.length, elapsedMs: +stats.elapsed.toFixed(2),
     rafPerSecond: +(stats.intervals.length * 1000 / stats.elapsed).toFixed(1), intervalMs: distribution(stats.intervals),
     callbackWorkMs: distribution(stats.callbacks), heapBytes: { before, after }, medianGLDraws: distribution(calls).p50,

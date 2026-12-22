@@ -1,4 +1,4 @@
-// node scripts/replay.mjs [--stills-only | --study | --real-time]
+// node scripts/replay.mjs [--stills-only | --study | --real-time] [--watch]
 // Movies use fixed browser time by default. --real-time records the live display.
 // Optional tooling: Playwright and its FFmpeg installation. PLAYWRIGHT_PATH may
 // point to index.mjs. CHROME_PATH and FFMPEG_PATH may specify local executables.
@@ -13,8 +13,9 @@ import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { createGame, deserialize, dispatch, serialize, tick } from '../src/engine.js';
 
-const { values } = parseArgs({ options: { 'stills-only': { type: 'boolean' }, study: { type: 'boolean' }, 'real-time': { type: 'boolean' } } });
-assert.ok(Object.values(values).filter(Boolean).length <= 1, 'Choose a single replay mode');
+const { values } = parseArgs({ options: { watch: { type: 'boolean' }, 'stills-only': { type: 'boolean' }, study: { type: 'boolean' }, 'real-time': { type: 'boolean' } } });
+assert.ok([values.study, values['real-time'], values['stills-only']].filter(Boolean).length <= 1, 'Choose a single replay mode');
+assert.ok(!values.watch || (!values.study && !values['real-time']), 'The watch route uses the fixed clock');
 const { chromium } = await import(process.env.PLAYWRIGHT_PATH
   ? pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href : 'playwright');
 const root = resolve(import.meta.dirname, '..');
@@ -28,6 +29,8 @@ const shots = {
   stove: { yaw: 0.93, pitch: 0.61, zoom: 6.3, focus: [7.2, 7.7], height: 0.72, times: [13.5, 20.25] },
   aisle: { yaw: 0.83, pitch: 0.92, zoom: 2.94, focus: [10, 9.5], height: 0.57, times: [21.5] },
 };
+
+if (values.watch) shots.watch = { times };
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
@@ -112,6 +115,7 @@ function verify(state, time, priorPlate) {
 function projection() {
   const point = window.__cornerTable.screenPosition;
   const origin = point(9, 10), east = point(10, 10), south = point(9, 11);
+  if (origin.camera) return origin.camera;
   const x = east.x - origin.x, z = south.x - origin.x, scale = Math.hypot(x, z);
   return {
     yaw: Math.atan2(-z, x), pitch: Math.asin(Math.hypot(east.y - origin.y, south.y - origin.y) / scale),
@@ -131,6 +135,12 @@ async function frame(page, name, fixed) {
   }
   await page.keyboard.press('Home');
   await settle();
+  if (name === 'watch') {
+    await page.keyboard.press('v');
+    inputs.push('V');
+    await settle();
+    assert.ok(await page.locator('#live-caption').isVisible(), 'Service view did not open');
+  }
   if (view.focus) {
     const home = await page.evaluate(projection);
     await drag('right', (home.yaw - view.yaw) / 0.008, (view.pitch - home.pitch) / 0.006);
@@ -254,7 +264,8 @@ async function stills(name) {
     const file = name + '-' + t.toFixed(2) + '.png';
     const bytes = await page.screenshot({ path: join(out, file) });
     await inspect(bytes);
-    report.stills.push({ file, view: name, ...phase, browserMs: advanced, sha256: hash(bytes) });
+    const camera = name === 'watch' ? await page.evaluate(projection) : undefined;
+    report.stills.push({ file, view: name, ...phase, camera, browserMs: advanced, sha256: hash(bytes) });
   }
   await page.close();
   console.log(name, shots[name].times.length, 'verified stills');
@@ -318,6 +329,7 @@ async function fixedFilm(name) {
   const { page, view } = await open(name, true);
   const cdp = await page.context().newCDPSession(page);
   const fps = 30, quality = 94, frames = [], phases = [], unique = new Set();
+  if (name === 'watch') view.track = [];
   let advanced = 0;
   async function advance(target) {
     assert.ok(target > advanced);
@@ -333,6 +345,7 @@ async function fixedFilm(name) {
     for (let i = 0; i < (end - start) * fps; i++) {
       const target = 16 * Math.round((i + 0.5) * 1000 / (16 * fps));
       await advance(target);
+      if (view.track) view.track.push({ browserMs: advanced, ...await page.evaluate(projection) });
       const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, fromSurface: true });
       const frame = Buffer.from(data, 'base64');
       const digest = hash(frame);
@@ -445,9 +458,9 @@ try {
     assert.notEqual(lunch[0].sha256, late[0].sha256, 'Lighting should differ');
     report.study = { lunch, late };
   } else {
-    for (const name of Object.keys(shots)) await stills(name);
+    for (const name of values.watch ? ['watch'] : Object.keys(shots)) await stills(name);
     const film = values['real-time'] ? liveFilm : fixedFilm;
-    if (!values['stills-only']) for (const name of ['room', 'pass']) await film(name);
+    if (!values['stills-only']) for (const name of values.watch ? ['watch'] : ['room', 'pass']) await film(name);
   }
   assert.equal(errors.length, 0, errors.join('\n'));
   assert.equal(source(), report.sourceSHA256, 'Source changed during replay');
