@@ -76,7 +76,8 @@ test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate'
   t.after(() => u.disposeCharacter());
   for (const recipe of ['pasta', 'chef-special']) {
     const p = station(t, recipe, 0);
-    let gap = 0, angle = 0;
+    let gap = 0, angle = 0, turn = 0;
+    const previous = {};
     for (let i = 0; i <= 360; i++) {
       const clock = 7 + i / 120;
       plateEntree(p, clock);
@@ -86,6 +87,8 @@ test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate'
       for (const grip of [graspHandle('pan', false, hand.grip, hand.gripRotation),
         graspHandle('tool', false, hand.tool, hand.rotation)]) {
         const wrist = u.bones['hand' + grip.side], forearm = u.bones['forearm' + grip.side];
+        if (i) turn = Math.max(turn, previous[grip.side].angleTo(forearm.quaternion));
+        previous[grip.side] = forearm.quaternion.clone();
         const point = u.palms[grip.side].clone().applyMatrix4(wrist.matrixWorld);
         gap = Math.max(gap, point.distanceTo(grip.palm));
         const degrees = wrist.getWorldDirection(vector()).angleTo(forearm.getWorldDirection(vector())) * 180 / Math.PI;
@@ -94,6 +97,7 @@ test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate'
     }
     assert.ok(gap < 0.001, recipe + ' palm gap ' + gap);
     assert.ok(angle < 55, recipe + ' wrist bend ' + angle);
+    assert.ok(turn < Math.PI / 12, recipe + ' sudden forearm roll ' + turn);
   }
 });
 

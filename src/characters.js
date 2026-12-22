@@ -150,7 +150,30 @@ function signedPalmTurn(bone, normal) {
   const desired = normal.clone().addScaledVector(axis, -normal.dot(axis)).normalize();
   return Math.atan2(axis.dot(current.clone().cross(desired)), current.dot(desired));
 }
-function armContact(group, side, palm, normal, direction) {
+function foldElbow(upper, lower, wrist, normal, orientation, side) {
+  // Use the elbow plane as the reference for the forearm. Measure
+  // rotation with the wrist straight, as if the fingertips followed it.
+  const sign = side === 'R' ? 1 : -1;
+  const elbow = worldPoint(lower);
+  const axis = wrist.clone().sub(elbow).normalize();
+  const inward = worldPoint(upper).sub(elbow);
+  inward.addScaledVector(axis, -axis.dot(inward)).normalize();
+  const fingers = new THREE.Vector3(0, 0, -1).applyQuaternion(orientation);
+  const straight = normal.clone().applyQuaternion(new THREE.Quaternion().setFromUnitVectors(fingers, axis));
+  // A diner goes from palm down to fingers wrapped around the food.
+  // Keep the roll continuous either side of palm down.
+  const flex = signedPalmTurn(upper, axis);
+  const turn = Math.PI / 2 + Math.atan2(-inward.dot(straight), sign * axis.dot(inward.clone().cross(straight)));
+  twist(upper, flex + sign * 0.285 * turn);
+  upper.updateWorldMatrix();
+  lower.updateWorldMatrix();
+  aim(lower, wrist);
+  const neutral = signedPalmTurn(lower, inward);
+  twist(lower, neutral + sign * clamp(turn * 0.87, -1.3, 2.5));
+  lower.updateWorldMatrix();
+}
+
+function armContact(group, side, palm, normal, direction, grip) {
   const u = group.userData, upper = u.bones[`upperArm${side}`], lower = u.bones[`forearm${side}`], hand = u.bones[`hand${side}`];
   const orientation = palmOrientation(side, direction, normal);
   const wrist = palm.clone().sub(u.palms[side].clone().applyQuaternion(orientation));
@@ -162,20 +185,26 @@ function armContact(group, side, palm, normal, direction) {
     bend.lerp(outward, spread);
   }
   solveLimb(upper, lower, hand, wrist, bend);
-  // Share pronation along the arm rather than collapsing the wrist in one twist.
-  // Follow the same pronation while drawing a pencil. The shortest
-  // signed angle changes branches as the thumb rolls through half a turn.
-  const note = side === 'R' && u.motion.gesture === 'write';
-  const roll = () => {
-    const angle = signedPalmTurn(lower, normal);
-    return note ? Math.max(-2.89, angle > 1.2 ? angle - 2 * Math.PI : angle) : angle;
-  };
-  twist(upper, roll() * 0.35);
-  upper.updateWorldMatrix();
-  lower.updateWorldMatrix();
-  aim(lower, wrist);
-  twist(lower, roll() * 0.65);
-  lower.updateWorldMatrix();
+  if (grip === 'table') {
+    foldElbow(upper, lower, wrist, normal, orientation, side);
+  } else {
+    // Use the same branch through the draw from the apron or the turn of
+    // the pan. Mirroring the counter also mirrors the supporting hand.
+    const note = side === 'R' && u.motion.gesture === 'write';
+    const roll = () => {
+      const angle = signedPalmTurn(lower, normal);
+      if (!note && grip !== 'pan') return angle;
+      const sign = side === 'R' ? 1 : -1;
+      const turn = sign * angle;
+      return sign * Math.max(-2.89, turn > (note ? 1.2 : 2.16) ? turn - 2 * Math.PI : turn);
+    };
+    twist(upper, roll() * 0.35);
+    upper.updateWorldMatrix();
+    lower.updateWorldMatrix();
+    aim(lower, wrist);
+    twist(lower, roll() * 0.65);
+    lower.updateWorldMatrix();
+  }
   setWorldOrientation(hand, orientation);
 }
 
@@ -247,12 +276,12 @@ const edgeGrips = {
 const mouthInHead = new THREE.Vector3(0, 1.536, 0.109).applyMatrix4(rest[names.head].world.clone().invert());
 const smooth = THREE.MathUtils.smoothstep;
 
-function reach(group, side, weight, point, normal, direction) {
+function reach(group, side, weight, point, normal, direction, grip) {
   if (weight < 0.001) return;
   const { bones } = group.userData;
   const arm = [bones['upperArm' + side], bones['forearm' + side], bones['hand' + side]];
   const relaxed = weight < 0.999 ? arm.map(bone => bone.quaternion.clone()) : null;
-  armContact(group, side, point.applyMatrix4(group.matrixWorld), normal, direction);
+  armContact(group, side, point.applyMatrix4(group.matrixWorld), normal, direction, grip);
   if (relaxed) {
     arm.forEach((bone, index) => bone.quaternion.slerp(relaxed[index], 1 - weight));
     arm[0].updateWorldMatrix(false, true);
@@ -293,7 +322,7 @@ function skilletArms(group, pose, weight, forward) {
   }
   for (const hand of [pan, tool]) {
     m.elbows = hand === tool ? pose.spread : hand.spread;
-    reach(group, hand.side, weight, group.worldToLocal(hand.palm), hand.normal, hand.direction);
+    reach(group, hand.side, weight, group.worldToLocal(hand.palm), hand.normal, hand.direction, hand === pan ? 'pan' : 'tool');
   }
   m.panCurl = pan.curl * (1 - smooth(fold, 0, 0.32));
   m.toolCurl = tool.curl;
@@ -394,14 +423,14 @@ function serviceArms(group, heading, forward, distance, service) {
       m.elbows = grip.left.elbow * reach * (0.7 + 0.3 * grip.lift);
     }
     if (recover) supporting.applyAxisAngle(right, -recover);
-    reach(group, 'L', m.seated, palmLeft, supporting, offHand);
+    reach(group, 'L', m.seated, palmLeft, supporting, offHand, 'table');
     if (grip) m.elbows = grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
     if (m.fork) {
       normal.lerp(m.fork.normal.applyQuaternion(heading), m.fork.take).normalize();
       dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
     }
     if (recover) normal.applyAxisAngle(right, -recover);
-    reach(group, 'R', m.seated, palmRight, normal, dir);
+    reach(group, 'R', m.seated, palmRight, normal, dir, 'table');
   }
   if (service?.chairGrip) {
     const grip = service.chairGrip;
@@ -816,7 +845,9 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
       arm.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(inward, -sign * 0.17));
     }
     turn(bones['forearm' + side], -0.12 - 0.05 * motion.walk - act * (0.115 + 0.025 * breath));
-    twist(bones['forearm' + side], -sign * 0.9);
+    // Ease into the palms-down branch before solving a seated reach.
+    const dining = service?.resting ? 0 : motion.seated;
+    twist(bones['forearm' + side], sign * (-0.9 + 1.8 * dining));
   }
   // Only the hips and legs feed the shoe contact solve. Grounding then
   // updates the whole body at its corrected height before any arm reaches.

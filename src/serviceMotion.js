@@ -479,7 +479,9 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: (s.moving || (s.inTransit && (passX !== 0 || passZ !== 0))) && !seated,
     service: { clock, progress, gaze, conversation,
-      receiving: action === 'accept' ? plan.waiter.timer + fraction : undefined,
+      // Arrival already credits the first fixed step. Begin the guest's
+      // withdrawal at the same instant as the server starts leaning in.
+      receiving: action === 'accept' ? Math.max(0, plan.waiter.timer - 0.25 + fraction) : undefined,
       action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, edgeGrip: plan.edgeGrip, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }
