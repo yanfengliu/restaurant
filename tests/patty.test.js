@@ -17,7 +17,9 @@ test('optional warmup is bounded and the cooking surface shares one disposable f
   const cleanup = [], kitchen = createCuisine(workbench({ after: f => cleanup.push(f) }));
   let releases = 0;
   try {
+    const staged = kitchen.burgerFinish();
     const [heel, meat, crown] = kitchen.burgerParts(new Group());
+    assert.equal(staged, meat.material);
     const { material, geometry } = meat, map = material.map;
     assert.equal(kitchen.burgerParts(new Group())[1].material, material);
     assert.equal(map, material.bumpMap);

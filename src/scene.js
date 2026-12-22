@@ -160,7 +160,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  const { ingredientModel, wareModel, burgerParts, fryPieces, panFood, morsel } = createCuisine({ addMesh, material });
+  const { ingredientModel, wareModel, burgerParts, burgerFinish, fryPieces, panFood, morsel } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -1306,7 +1306,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
   }
 
-  let warmed = false;
+  let warmed = false, grillReady = false;
   function draw(dt) {
     if (disposed || (!needsRender && !game?.speed)) return;
     refreshGeometry();
@@ -1334,6 +1334,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       // invisible tools will be needed as soon as the staff start work.
       renderer.compile(scene, camera);
       warmed = true;
+    }
+    if (crustReady && !grillReady) {
+      // The first sear uses a unique set of bump and roughness maps. Link
+      // in the room's HDR pass while the burner is still empty. No draw.
+      // Three keys the program on the presence of normals even for a
+      // dry run. A plane supplies normals and UVs for the same variant.
+      const meat = new THREE.Mesh(new THREE.PlaneGeometry(), burgerFinish());
+      renderer.compile(meat, camera, scene);
+      meat.geometry.dispose();
+      grillReady = true;
     }
     blocks.update(camera);
     renderer.render(scene, camera);

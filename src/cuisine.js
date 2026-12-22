@@ -867,16 +867,19 @@ export function createCuisine({ addMesh, material }) {
   }
 
   let crust;
+  function burgerFinish() {
+    return crust ??= crustFinish(material, finish);
+  }
+
   function burgerParts(parent) {
     // These are the very same surfaces as the plated sandwich. They only
     // need independent transforms between commitment and final assembly.
     const heel = new Sculpture(), filling = new Sculpture(), crown = new Sculpture();
     burger(heel, 3, filling, crown);
-    crust ??= crustFinish(material, finish);
     return [heel, filling, crown].map(part => {
       sizeBurger(part);
       const meat = part === filling;
-      const mesh = addMesh(parent, part.geometry(), meat ? crust : finish);
+      const mesh = addMesh(parent, part.geometry(), meat ? burgerFinish() : finish);
       if (meat) preparePatty(mesh);
       mesh.scale.setScalar(0.9);
       return mesh;
@@ -913,5 +916,5 @@ export function createCuisine({ addMesh, material }) {
     bite.userData.recipe = recipe;
     return bite;
   }
-  return { wareModel, ingredientModel, burgerParts, fryPieces, panFood, morsel };
+  return { wareModel, ingredientModel, burgerParts, burgerFinish, fryPieces, panFood, morsel };
 }
