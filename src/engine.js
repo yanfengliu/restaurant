@@ -279,9 +279,30 @@ function materialPlan(game, recipe, actor = ENTRY) {
 function ingredientDeliveryPlan(game) {
   const stores = game.objects.filter((object) => ['shelf', 'fridge'].includes(ITEMS[object.type].storageKind) && reachable(game, ENTRY, object)).sort((a, b) => a.id.localeCompare(b.id));
   const space = new Map(stores.map((object) => [object.id, freeStorage(game, object)])), allocations = [];
+  // If one round of orders fits, reserve room for depleted ingredients
+  // before accepting more of an item already on hand. Oversubscribed
+  // batches keep catalog priority. Only reachable stores count.
+  const batches = game.supplies.ingredientBatches;
+  const stocked = new Set(game.supplies.stocks.filter((row) => space.has(row.storageId)).map((row) => row.ingredientId));
+  const capacityLeft = { shelf: 0, fridge: 0 }, refillRoom = { shelf: 0, fridge: 0 };
+  for (const store of stores) {
+    const { storageKind, capacity } = ITEMS[store.type];
+    capacityLeft[storageKind] += capacity;
+    refillRoom[storageKind] += space.get(store.id);
+  }
+  for (const [id, quantity] of Object.entries(batches)) {
+    const kind = INGREDIENTS[id].storageKind;
+    capacityLeft[kind] -= quantity;
+    if (!stocked.has(id)) refillRoom[kind] -= quantity;
+  }
   for (const ingredientId of Object.keys(INGREDIENTS)) {
-    const quantity = game.supplies.ingredientBatches[ingredientId];
-    let remaining = quantity;
+    const kind = INGREDIENTS[ingredientId].storageKind;
+    let remaining = batches[ingredientId];
+    if (capacityLeft[kind] >= 0 && stocked.has(ingredientId)) {
+      remaining = Math.min(remaining, Math.max(0, refillRoom[kind]));
+      refillRoom[kind] -= remaining;
+    }
+    if (!remaining) continue;
     for (const store of stores) {
       if (ITEMS[store.type].storageKind !== INGREDIENTS[ingredientId].storageKind) continue;
       const amount = Math.min(remaining, space.get(store.id));
