@@ -593,6 +593,24 @@ function routeTree(region, origin, delay) {
   return { costs, parent };
 }
 
+// A counter can face a wall. Set the portable fryer on the worktop with
+// the handle towards the first open aisle, preferring the counter front.
+// Staff and the displayed basket must agree on the service side.
+export function fryerFront(game, fryer) {
+  const { region } = layout(game);
+  const index = cell(fryer);
+  const publicSide = region[cell(ENTRY)];
+  let fallback;
+  for (const shift of [0, 90, 270, 180]) {
+    const rotation = ((fryer.rotation || 0) + shift) % 360;
+    const side = index + [GRID, 1, -GRID, -1][rotation / 90];
+    if (!neighbors[index].includes(side) || region[side] <= 0) continue;
+    if (region[side] === publicSide) return { rotation, side };
+    fallback ??= { rotation, side };
+  }
+  return fallback;
+}
+
 // Share one traffic-aware search across every job and approach on offer.
 function routesFrom(game, actor) {
   const { region } = layout(game), origin = cell(actor);
@@ -628,7 +646,10 @@ function routesFrom(game, actor) {
     const corners = collectionCorners(game, target, region[origin]);
     const seat = corners && finishedSeat(game, target, wareId);
     let best = null;
-    for (const side of corners ?? neighbors[cell(target)]) {
+    const handle = target.type === 'fryer' && fryerFront(game, target);
+    const sides = handle && region[handle.side] === region[origin]
+      ? [handle.side] : corners ?? neighbors[cell(target)];
+    for (const side of sides) {
       if (region[side] < 0 || (freeOnly && reserved[side])) continue;
       // A seated diner can step off a solid chair into two separate rooms.
       // Only use a washroom they can subsequently leave for the street.

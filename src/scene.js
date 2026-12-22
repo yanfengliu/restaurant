@@ -18,7 +18,8 @@ import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
-import { WASH_SECONDS } from './engine.js';
+import { WASH_SECONDS, fryerFront } from './engine.js';
+import { createFryer, FRYER } from './fryer.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
 const TAU = Math.PI * 2;
@@ -136,6 +137,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const dining = diningRoom(tools);
   const fittings = createFittings(tools);
   const line = kitchen(tools);
+  const fryer = createFryer(tools);
   const fabric = architecture(tools);
   const shade = material('#000000', { colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
   const garden = botany(tools);
@@ -177,10 +179,13 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         line.shelf(g, type === 'bigshelf', color && material(color, { roughness: 0.29 })); break;
       case 'sink': line.sink(g, color && material(color, { roughness: 0.29 })); break;
       case 'dishwasher': line.washer(g); break;
-      case 'fryer':
-        box(g,0.64,0.25,0.47,palette.steel,0,1.025,0);box(g,0.56,0.035,0.39,palette.black,0,1.158,0);box(g,0.48,0.016,0.31,material('#9b8248'),0,1.18,0);
-        for(const x of [-0.16,0,0.16])box(g,0.012,0.02,0.28,palette.steelDark,x,1.2,0);
-        box(g,0.56,0.14,0.075,palette.cream,0,1.25,-0.24);for(const x of [-0.18,0.18]){cyl(g,0.032,0.025,palette.black,x,1.334,-0.24,8);box(g,0.035,0.035,0.25,palette.black,x,1.22,0.25);}break;
+      case 'fryer': {
+        fryer.body(g);
+        const basket = fryer.basket(new THREE.Group());
+        basket.name = 'fry-basket';
+        g.add(basket);
+        break;
+      }
       case 'coffee':
         cabinet(g); box(g, 0.66, 0.4, 0.44, palette.red, 0, 1.12, -0.1); box(g, 0.59, 0.14, 0.15, palette.steel, 0, 1.17, 0.16); box(g, 0.6, 0.035, 0.3, palette.black, 0, 0.97, 0.13);
         for (const x of [-0.16, 0.16]) { cyl(g, 0.045, 0.09, palette.black, x, 1.08, 0.18, 8); cyl(g, 0.065, 0.1, palette.white, x, 1.02, 0.18, 10); } break;
@@ -363,14 +368,15 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
     for(const data of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
-      ids.add(data.id); const signature = [data.type,data.x,data.z,data.rotation,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
+      const facing = data.type === 'fryer' ? fryerFront(game, data)?.rotation ?? data.rotation : data.rotation;
+      ids.add(data.id); const signature = [data.type,data.x,data.z,facing,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
       let group=objects.get(data.id);
       if(group?.userData.signature===signature) { group.userData.data = data; continue; }
       furnishingsDirty = wallsDirty = appliancesDirty = suppliesDirty = true;
       if(group) { clearChildren(group); objectLayer.remove(group); }
       const seed = Number(data.id.split('-').at(-1)) || 0;
       group = model(data.type, data.color, connections, seed, settings.get(data.id), surfaces.get(data.id));
-      group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(data.rotation);
+      group.position.set(data.x+0.5,objectHeight(data.type,data.x,data.z),data.z+0.5); group.rotation.y=angle(facing);
       group.userData={objectId:data.id,signature,data}; objectLayer.add(group); objects.set(data.id,group);
     }
     for (const [id, group] of objects) if (!ids.has(id)) {
@@ -691,7 +697,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
         if (unit.state === 'washing') { position.copy(basin); scale = 0.9; }
-        else position.set(pass.x, type === 'table' ? 0.845 : type === 'fryer' ? 1.22 : pass.y, pass.z);
+        else if (type === 'fryer') position.copy(FRYER.landing);
+        else position.set(pass.x, type === 'table' ? 0.845 : pass.y, pass.z);
         position.y+=index*0.028;
         // A finished plate stays at its original cover until a busser
         // lifts it. Re-use the seat on a freshly loaded departure too.

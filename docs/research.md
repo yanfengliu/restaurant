@@ -278,3 +278,8 @@ The [Le Klint 351 specification and photographs](https://www.leklint.com/product
 The game models are original. We chose a 1.652 m floor lamp with ivory scallops, a green enamel foot and brass trim. The sanitary fixture is 698 by 386 by 814 mm with a wood ring 430 mm above the floor. The hatchback and van have invented bodywork and opaque reflective glazing. Their lengths are about 3.75 and 4.3 m. The 7.15 m/s van, 2.18 m/s² acceleration and 4.5 s stop are staging choices for this boulevard.
 
 The van serves the ingredient calendar. It can stop even when payment fails. Recurring quantities determine the approach when entering the block, and the actual charge and stock additions use the engine state on the due date. The hand truck and the trip between curb and pantry are omitted. A mid-approach batch change affects the receipt but leaves this driver's route intact until the next trip. Reloading replans that approach from the saved schedule.
+
+
+### Fry station
+
+The [Vollrath 40705 photographs](https://www.vollrathfoodservice.com/products/countertop-equipment/cooking-equipment/fryers/10-lb-electric-fryers/40705) and [specification drawing, page 2](https://www.vollrathfoodservice.com/downloads/57223/SPCFryersStandard10lbL35742en2016-12-22-pdf) give a countertop fryer envelope of about 279 by 447 by 279 mm. Front, rear and open-tank views show the rolled stainless lip, slanted control head, amber pilot light, strain relief, insulated grips, bent wire returns and rubber feet. We modeled an original one-basket unit with one long grip, jade enamel and a separate brass-edged ceramic landing on the right. The open aisle determines the position of this portable unit on its cabinet.
