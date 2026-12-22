@@ -464,7 +464,7 @@ function updateDeliveries(game) {
   }
 }
 
-function roomLayout(game) {
+export function roomLayout(game) {
   const boundary = new Set(game.objects.filter((object) => STRUCTURAL_TYPES.has(object.type)).map((object) => key(object.x, object.z)));
   const outside = new Set(), queue = [];
   const enqueue = (x, z) => {
