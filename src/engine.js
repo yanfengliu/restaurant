@@ -190,6 +190,24 @@ function reservedStorage(game, storageId) {
 }
 const freeStorage = (game, object) => ITEMS[object.type].capacity - usedStorage(game, object.id) - reservedStorage(game, object.id);
 
+// A dish on a table, at the pass or in transit still needs a cabinet slot.
+// Clean units, prepaid deliveries and assigned returns already occupy one.
+// A migrated ticket grants its own dish when cooking starts.
+function tablewareSpace(game) {
+  const returning = game.supplies.ware.filter((unit) => !unit.storageId && !unit.returnStorageId).length +
+    game.orders.filter((order) => order.funding === 'legacy-pending').length;
+  let cabinet, accessible = 0, total = 0;
+  for (const object of game.objects) if (object.type === 'counter') {
+    const space = freeStorage(game, object);
+    total += space;
+    if (space > 0 && reachable(game, ENTRY, object)) {
+      cabinet ??= object;
+      accessible += space;
+    }
+  }
+  return { cabinet, free: Math.max(0, accessible - returning), shortage: Math.max(0, returning - accessible), totalFree: total - returning };
+}
+
 // A renovation invalidates the static walkable regions. People only affect route
 // preferences, never whether a stock source, seat or work station is reachable.
 function layout(game) {
@@ -323,25 +341,45 @@ function batchSupply(game, menu = availableMenu(game)) {
   const pending = new Map();
   let count = 0;
   for (const order of game.orders) if (order.state === 'queued') {
-    const type = recipeById(order.recipeId).tableware;
+    const recipe = recipeById(order.recipeId);
+    if (!hasEquipment(game, recipe)) continue;
+    const type = recipe.tableware;
     if (order.funding === 'legacy-pending') count++; // Preparation grants this order its own dish.
     else if (!types.has(type)) pending.set(type, (pending.get(type) ?? 0) + 1);
   }
-  function include(type, quantity) {
+  function include(type, quantity, cabinetId) {
+    if (cabinetId && !reachable(game, ENTRY, objectById(game, cabinetId))) return;
     if (types.has(type)) { count += quantity; return; }
     const remaining = pending.get(type) ?? 0;
     if (remaining) { count += Math.min(remaining, quantity); pending.set(type, Math.max(0, remaining - quantity)); }
   }
   for (const unit of game.supplies.ware) {
     if (['order', 'carriedMeal', 'guest', 'dirty', 'carriedDirty', 'rackDirty'].includes(unit.state)) count++;
-    else include(unit.type, 1);
+    else include(unit.type, 1, unit.storageId ?? unit.returnStorageId);
   }
-  for (const order of game.supplies.tablewareQueue) include(order.tablewareId, order.quantity);
+  for (const order of game.supplies.tablewareQueue) include(order.tablewareId, order.quantity, order.storageId);
   return { types, count };
 }
 
-function supplyWarnings(game, menu = availableMenu(game)) {
+const cabinetAccessWarning = 'Clear a route to the cabinet holding clean dishes.';
+
+function supplyWarnings(game, menu, space = tablewareSpace(game)) {
   const shortages = { tableware: [], ingredients: [] };
+  if (space.shortage) {
+    const refundable = game.supplies.tablewareQueue.some((order) => reachable(game, ENTRY, objectById(game, order.storageId)));
+    const remedy = refundable ? 'Add a cabinet or cancel pending tableware.' : 'Add a cabinet or clear a route to one.';
+    shortages.tableware.push(`You need ${space.shortage} more accessible cabinet ${space.shortage === 1 ? 'slot' : 'slots'} for returning dishes. ${remedy}`);
+  }
+  let blockedCabinet;
+  for (const entry of menu) {
+    const type = recipeById(entry.recipeId).tableware;
+    const clean = game.supplies.ware.filter((unit) => unit.type === type && unit.state === 'clean');
+    if (clean.length && !clean.some((unit) => reachable(game, ENTRY, objectById(game, unit.storageId)))) {
+      blockedCabinet = clean[0].storageId;
+      shortages.tableware.push(cabinetAccessWarning);
+      break;
+    }
+  }
   const stranded = game.supplies.ware.some((unit) => {
     if (unit.state !== 'dirty' || unit.assigneeId) return false;
     const target = objectById(game, unit.locationId);
@@ -370,11 +408,12 @@ function supplyWarnings(game, menu = availableMenu(game)) {
       shortages.ingredients.push(`${name} is out and storage is full. Add an accessible ${storage} and reduce competing batches.`);
     }
   }
-  return { shortages, warnings: [...shortages.tableware, ...shortages.ingredients] };
+  return { blockedCabinet, shortages, warnings: [...shortages.tableware, ...shortages.ingredients] };
 }
 
 export function getSupplies(game) {
   const plan = ingredientDeliveryPlan(game);
+  const space = tablewareSpace(game);
   const ingredients = Object.entries(INGREDIENTS).map(([id, item]) => {
     const onHand = game.supplies.stocks.filter((stock) => stock.ingredientId === id).reduce((sum, stock) => sum + stock.quantity, 0);
     const usable = game.supplies.stocks.filter((stock) => stock.ingredientId === id && reachable(game, ENTRY, objectById(game, stock.storageId))).reduce((sum, stock) => sum + stock.quantity, 0);
@@ -390,15 +429,14 @@ export function getSupplies(game) {
     const clean = units.filter((ware) => ware.state === 'clean').length;
     const usable = units.filter((ware) => ware.state === 'clean' && reachable(game, ENTRY, objectById(game, ware.storageId))).length;
     const queued = game.supplies.tablewareQueue.filter((queue) => queue.tablewareId === id).reduce((sum, queue) => sum + queue.quantity, 0);
-    const free = game.objects.filter((object) => object.type === 'counter').reduce((sum, object) => sum + freeStorage(game, object), 0);
-    return { id, ...item, clean, usable, inUse: units.filter((ware) => ['order', 'carriedMeal', 'guest'].includes(ware.state)).length, dirty: units.filter((ware) => ['dirty', 'carriedDirty', 'washing', 'rackDirty', 'rackWashing'].includes(ware.state)).length, returning: units.filter((ware) => ['carriedClean', 'rackClean'].includes(ware.state)).length, rackDirty: units.filter((ware) => ware.state === 'rackDirty').length, rackWashing: units.filter((ware) => ware.state === 'rackWashing').length, cleanReady: units.filter((ware) => ware.state === 'rackClean').length, queued, broken: game.supplies.wareLedger[id].broken, capacity: capacity(game, 'tableware'), free, canAdd: game.cash >= 15 && game.objects.some((object) => object.type === 'counter' && freeStorage(game, object) > 0 && reachable(game, ENTRY, object)), canCancel: queued > 0 };
+    return { id, ...item, clean, usable, inUse: units.filter((ware) => ['order', 'carriedMeal', 'guest'].includes(ware.state)).length, dirty: units.filter((ware) => ['dirty', 'carriedDirty', 'washing', 'rackDirty', 'rackWashing'].includes(ware.state)).length, returning: units.filter((ware) => ['carriedClean', 'rackClean'].includes(ware.state)).length, rackDirty: units.filter((ware) => ware.state === 'rackDirty').length, rackWashing: units.filter((ware) => ware.state === 'rackWashing').length, cleanReady: units.filter((ware) => ware.state === 'rackClean').length, queued, broken: game.supplies.wareLedger[id].broken, capacity: capacity(game, 'tableware'), free: space.free, canAdd: game.cash >= 15 && space.free > 0, canCancel: queued > 0 };
   });
   const nextDay = game.supplies.ingredientNextDay, remainingSeconds = Math.max(0, (nextDay - 1) * DAY_SECONDS - game.calendarSeconds);
   const ingredientActive = ingredients.some((row) => row.batchQuantity);
   const ingredientAccessReason = ingredients.find((row) => row.batchQuantity && !row.storageAvailable)?.blockedReason;
   const queued = game.supplies.tablewareQueue.length > 0, wareRemaining = queued ? Math.max(0, game.supplies.tablewareNextAt - game.elapsed) : 0;
   const wareBlocked = queued && wareRemaining === 0 && game.supplies.tablewareQueue.some((queue) => !reachable(game, ENTRY, objectById(game, queue.storageId)));
-  return { ingredients, tableware, ...supplyWarnings(game), dishwashers: game.objects.filter((object) => object.type === 'dishwasher').map((object) => dishwasherContents(game, object)), storage: game.objects.filter((object) => ITEMS[object.type].capacity).map((object) => {
+  return { ingredients, tableware, ...supplyWarnings(game, availableMenu(game), space), dishwashers: game.objects.filter((object) => object.type === 'dishwasher').map((object) => dishwasherContents(game, object)), storage: game.objects.filter((object) => ITEMS[object.type].capacity).map((object) => {
     const contents = game.supplies.stocks.filter((stock) => stock.storageId === object.id).map((stock) => ({ id: stock.ingredientId, quantity: stock.quantity }));
     for (const type of Object.keys(TABLEWARE)) {
       const quantity = game.supplies.ware.filter((ware) => ware.state === 'clean' && ware.storageId === object.id && ware.type === type).length;
@@ -423,7 +461,7 @@ export function getRecipeStatus(game) {
       requirements.push({ kind: 'ingredient', id, label: INGREDIENTS[id].name, required, available, owned, met: available >= required, reason: available >= required ? '' : owned >= required ? 'Ingredient storage is inaccessible.' : 'Order this ingredient for delivery.' });
     }
     const clean = game.supplies.ware.filter((ware) => ware.type === recipe.tableware && ware.state === 'clean'), usable = clean.filter((ware) => reachable(game, ENTRY, objectById(game, ware.storageId))).length;
-    requirements.push({ kind: 'tableware', id: recipe.tableware, label: TABLEWARE[recipe.tableware].name, required: 1, available: usable, owned: game.supplies.ware.filter((ware) => ware.type === recipe.tableware).length, met: usable > 0, reason: usable ? '' : 'Buy or wash a clean dish.' });
+    requirements.push({ kind: 'tableware', id: recipe.tableware, label: TABLEWARE[recipe.tableware].name, required: 1, available: usable, owned: game.supplies.ware.filter((ware) => ware.type === recipe.tableware).length, met: usable > 0, reason: usable ? '' : clean.length ? cabinetAccessWarning : 'Buy or wash a clean dish.' });
     const missing = requirements.filter((row) => !row.met), unlocked = game.stats.served >= recipe.unlock, enabled = game.menu.find((entry) => entry.recipeId === recipe.id).enabled;
     return { recipeId: recipe.id, enabled, unlocked, canEnable: unlocked && !missing.length, canOrder: enabled && unlocked && !missing.some((row) => row.kind === 'equipment'), canPrepare: unlocked && !missing.length, status: !unlocked ? 'locked' : missing.some((row) => row.kind === 'equipment') ? 'missing-equipment' : missing.some((row) => row.kind === 'ingredient') ? 'missing-stock' : missing.length ? 'missing-tableware' : 'ready', requirements, missing };
   });
@@ -820,7 +858,7 @@ function seats(game) {
 function availableMenu(game) {
   return game.menu.filter((entry) => {
     const recipe = recipeById(entry.recipeId);
-    return entry.enabled && recipe.unlock <= game.stats.served && recipe.equipment.every((type) => game.objects.some((object) => capability(object, type)));
+    return entry.enabled && recipe.unlock <= game.stats.served && hasEquipment(game, recipe);
   });
 }
 
@@ -988,9 +1026,9 @@ function washPlan(game, member, location) {
     if (appliance.type === 'dishwasher') {
       const rack = dishwasherContents(game, appliance);
       if (rack.occupied + rack.inbound >= rack.capacity) continue;
-      // During service, wait for a reachable sink if this menu cannot fill
-      // the rack. Dishes already in the machine retain their reservations.
-      handWash ??= game.open && batchSupply(game).count < rack.capacity &&
+      // Keep clearing dining tables through closing without trapping the
+      // last compatible dishes. A closed kitchen can still clear its pass.
+      handWash ??= (game.open || location.type === 'table') && batchSupply(game).count < rack.capacity &&
         game.objects.some((object) => object.type === 'sink' && reachable(game, member, object));
       if (handWash) continue;
       priority = 1 + rack.dirty + rack.inbound;
@@ -1064,7 +1102,7 @@ function assignJob(game, member) {
       offer('serving', order.createdAt, { task: 'pickup', orderId: order.id, guestId: guest.id, wareId: order.wareId }, source, () => { order.waiterId = member.id; });
     }
     const waiting = game.guests.filter((guest) => guest.state === 'waiting' && !game.staff.some((other) => other.guestId === guest.id));
-    if (waiting.length && availableMenu(game).some((entry) => hasEquipment(game, recipeById(entry.recipeId)))) for (const guest of waiting) {
+    if (waiting.length && availableMenu(game).length) for (const guest of waiting) {
       offer('serving', game.elapsed - guest.timer, { task: 'taking-order', guestId: guest.id }, guest);
     }
   }
@@ -1129,7 +1167,7 @@ function updateStaff(game, seconds) {
     if (TRANSFERS.has(member.task) && member.timer < HANDOFF) continue;
     if (member.task === 'taking-order' && member.timer >= 1.5) {
       const guest = game.guests.find((guest) => guest.id === member.guestId && guest.state === 'waiting');
-      const menu = availableMenu(game).filter((entry) => hasEquipment(game, recipeById(entry.recipeId)));
+      const menu = availableMenu(game);
       // Recommend a dish the kitchen can make now. When everything is waiting
       // on a delivery or wash, keep taking orders against the enabled menu.
       const ready = menu.filter((entry) => materialPlan(game, recipeById(entry.recipeId)));
@@ -1208,8 +1246,8 @@ function updateStaff(game, seconds) {
     }
   }
 }
-function goalValues(game) {
-  return { ...game.stats, menuVariety: availableMenu(game).length, seats: seats(game).length, staff: game.staff.length, plants: game.objects.filter((object) => ['plant', 'flowerbox'].includes(object.type)).length };
+function goalValues(game, menu = availableMenu(game)) {
+  return { ...game.stats, menuVariety: menu.length, seats: seats(game).length, staff: game.staff.length, plants: game.objects.filter((object) => ['plant', 'flowerbox'].includes(object.type)).length };
 }
 
 function updateGoals(game) {
@@ -1313,6 +1351,11 @@ export function dispatch(game, action) {
       if (game.objects.some((child) => child.parentId === object.id)) return outcome(false, 'Remove the countertop appliance before selling this cabinet.');
       if (usedStorage(game, object.id) || reservedStorage(game, object.id) || game.supplies.ware.some((ware) => ware.locationId === object.id || ware.sinkId === object.id || ware.dishwasherId === object.id) || game.staff.some((member) => member.taskTarget === object.id || member.sinkId === object.id || member.dishwasherId === object.id)) return outcome(false, 'Empty this storage or finish its active tasks before selling it.');
       const storageKind = ITEMS[object.type].storageKind;
+      if (storageKind === 'tableware') {
+        const space = tablewareSpace(game);
+        if (space.totalFree < ITEMS[object.type].capacity || (reachable(game, ENTRY, object) && space.free < ITEMS[object.type].capacity))
+          return outcome(false, 'Keep enough accessible cabinet space for returning dishes before selling this cabinet.');
+      }
       if (['shelf', 'fridge'].includes(storageKind) && Object.entries(game.supplies.ingredientBatches).some(([id, quantity]) => INGREDIENTS[id].storageKind === storageKind && quantity > capacity(game, storageKind) - ITEMS[object.type].capacity)) return outcome(false, 'Reduce ingredient batch quantities before selling this storage.');
       game.objects = game.objects.filter((entry) => entry.id !== object.id);
       const refund = Math.round((object.purchaseCost ?? ITEMS[object.type].cost) * 0.6); game.cash += refund; rebuildPaths(game);
@@ -1365,8 +1408,8 @@ export function dispatch(game, action) {
         return outcome(true, 'Queued dish cancelled; $15 refunded.');
       }
       if (game.cash < 15) return outcome(false, 'You need $15 to order this dish.');
-      const cabinet = game.objects.find((object) => object.type === 'counter' && freeStorage(game, object) > 0 && reachable(game, ENTRY, object));
-      if (!cabinet) return outcome(false, 'Provide an accessible cabinet with a free tableware slot.');
+      const { cabinet, free } = tablewareSpace(game);
+      if (!free) return outcome(false, 'Add an accessible cabinet. Dishes in service need room to return.');
       spend(game, 15);
       const existing = game.supplies.tablewareQueue.find((queue) => queue.storageId === cabinet.id && queue.tablewareId === action.tablewareId);
       if (existing) existing.quantity++; else game.supplies.tablewareQueue.push({ tablewareId: action.tablewareId, storageId: cabinet.id, quantity: 1 });
@@ -1427,20 +1470,36 @@ export function getStats(game) {
   if (!seatCount) warnings.push('Add a table and an adjacent chair to seat guests.');
   if (!game.staff.some((member) => member.priorities.cooking !== 'off')) warnings.push('Enable cooking for an employee to prepare meals.');
   if (!game.staff.some((member) => member.priorities.serving !== 'off')) warnings.push('Enable serving for an employee to take orders and deliver meals.');
-  if (!recipes.length) warnings.push('Enable a recipe and provide its required kitchen equipment.');
+  let serviceNotice;
+  const blocked = new Map();
+  for (const status of recipeStatus) if (status.enabled && status.unlocked) {
+    for (const item of status.missing) if (item.kind === 'equipment' && item.owned) blocked.set(item.id, item.label.toLowerCase());
+  }
+  if (blocked.size) {
+    const first = blocked.keys().next().value;
+    const equipment = game.objects.find((object) => capability(object, first));
+    const message = 'Clear a route to the ' + [...blocked.values()].join(' and the ') + '.';
+    serviceNotice = { type: 'equipment', target: equipment.id, message };
+    warnings.push((recipes.length ? 'Some dishes are unavailable. ' : 'No dish can be ordered. ') + message);
+  } else if (!recipes.length) warnings.push('Enable a recipe and provide its required kitchen equipment.');
   if (!game.objects.some((object) => object.type === 'toilet')) warnings.push('Guests would appreciate a toilet.');
   if (game.stats.cleanliness < 60) warnings.push('The restaurant needs cleaning. Hire a cleaner and provide a sink or bin.');
   if (seatCount && !hasUsableSeating) warnings.push('Your dining seats are unreachable. Clear a route or add an entrance.');
   if (game.cash < 250) warnings.push('Cash is running low. Review menu prices and staffing costs.');
-  if (recipeStatus.some((status) => status.enabled && status.canOrder && !status.canPrepare)) warnings.push('An enabled dish needs ingredients or clean tableware before cooking can start.');
   if (game.staff.some((member) => member.blocked)) warnings.push('An employee task is blocked. Clear access to the highlighted station.');
   if (game.guests.some((guest) => guest.exitBlocked && guest.bill > 0)) warnings.push('A guest cannot leave. Clear a route to the street to collect payment.');
-  warnings.push(...supplyWarnings(game, recipes).warnings);
-  const values = goalValues(game);
+  const supply = supplyWarnings(game, recipes);
+  warnings.push(...supply.warnings);
+  if (!serviceNotice && supply.shortages.tableware.length) {
+    const target = supply.blockedCabinet;
+    serviceNotice = { type: 'tableware', target, message: target ? cabinetAccessWarning : supply.shortages.tableware[0] };
+  }
+  if (recipeStatus.some((status) => status.canOrder && !status.canPrepare)) warnings.push('An enabled dish needs ingredients or clean tableware before cooking can start.');
+  const values = goalValues(game, recipes);
   return { ...game.stats, cash: game.cash, day: game.day, time: game.time, guests: game.guests.length, seats: seatCount,
     tables: game.objects.filter((object) => object.type === 'table').length, staff: game.staff.length, orders: game.orders.length,
     profit: game.stats.revenue - game.stats.expenses, occupancy: seatCount ? game.guests.filter((guest) => guest.state !== 'leaving').length / seatCount : 0,
-    availableRecipes: recipeStatus.filter((status) => status.canOrder).map((status) => status.recipeId), cookableRecipes: recipeStatus.filter((status) => status.enabled && status.canPrepare).map((status) => status.recipeId), warnings, bankrupt: game.bankrupt,
+    serviceNotice, availableRecipes: recipes.map((entry) => entry.recipeId), cookableRecipes: recipeStatus.filter((status) => status.enabled && status.canPrepare).map((status) => status.recipeId), warnings, bankrupt: game.bankrupt,
     hourlyWages: game.staff.reduce((total, member) => total + member.monthlyWage / 22.5, 0), monthlyWages: game.staff.reduce((total, member) => total + member.monthlyWage, 0), dailyWages: game.staff.reduce((total, member) => total + member.monthlyWage / 30, 0), wagesAccrued: game.staff.reduce((total, member) => total + member.wageAccrued, 0), wagePeriodDays: 30, wageSettlementDays: 1, candidates: game.candidates, calendar: calendarInfo(game), hasUsableSeating, ...readiness,
     scenarioProgress: game.scenario.goals.map((goal) => ({ ...goal, value: values[goal.stat] ?? 0, complete: (values[goal.stat] ?? 0) >= goal.target })),
   };
