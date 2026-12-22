@@ -83,7 +83,10 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
   const p = new THREE.Vector3();
   const over = box => p.x >= box.min.x && p.x <= box.max.x && p.z >= box.min.z && p.z <= box.max.z;
   let last, prior, contacts = 0, lifted = false, pinched = false;
-  for (let i = 0; i < 414; i++) {
+  let resting = 0, carried = 0, ink = 0;
+  const { belt, lines } = u.notebook;
+  const home = new Map();
+  for (let i = 0; i < 488; i++) {
     if (i) tick(game, dt);
     if (last !== game.elapsed) {
       last = game.elapsed;
@@ -95,12 +98,23 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     const step = choreograph(u, waiter.rotation.y, time, game.accumulator, dt, i === 0);
     const move = updateCharacterPlacement(waiter, { ...step, y: 0, dt, interpolated: true, reset: i === 0 });
     updateCharacter(waiter, { ...move, moving: step.moving && move.moving, service: step.service, dt });
-    if (time < 8.25) continue;
+    if (time < 7.5) continue;
     waiter.updateMatrixWorld(true);
     const palm = waiter.worldToLocal(u.palms.R.clone().applyMatrix4(u.bones.handR.matrixWorld));
     if (prior) assert.ok(prior.distanceTo(palm) < 0.025, 'continuous reach and release at ' + time);
     prior = palm;
-    if (pad.visible) {
+    const weight = u.motion.gesture === 'write' ? u.motion.actionWeight : 0;
+    for (const item of [pad, pencil]) {
+      assert.ok(item.visible && item.scale.equals(new THREE.Vector3(1, 1, 1)), 'a full-size tool is always accounted for');
+      if (weight <= 0.45) {
+        const relative = belt.matrixWorld.clone().invert().multiply(item.matrixWorld);
+        if (!home.has(item)) home.set(item, relative);
+        assert.ok(relative.elements.every((x, i) => Math.abs(x - home.get(item).elements[i]) < 0.00001), 'the tool stays in its holder');
+        resting++;
+      }
+    }
+    if (weight >= 0.45) {
+      carried++;
       const toPad = pad.matrixWorld.clone().invert().multiply(u.mesh.matrixWorld);
       let support = Infinity;
       for (const j of arms.L) {
@@ -108,22 +122,29 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
         if (over(back)) support = Math.min(support, back.min.y - p.y);
       }
       assert.ok(support >= -0.0001, 'supporting fingers clear the underside');
-      if (pad.scale.y === 1) assert.ok(support < 0.001, 'the pad rests on the hand');
+      assert.ok(support < 0.001, 'the pad rests on the hand');
       for (const j of arms.R) {
         u.mesh.getVertexPosition(j, p).applyMatrix4(toPad);
-        if (over(back)) assert.ok(p.y >= (over(clasp) ? clasp : over(paper) ? paper : back).max.y,
-          'the writing hand stays above the pad at ' + time);
+        if (over(back)) assert.ok(p.y <= back.min.y || p.y >= (over(clasp) ? clasp : over(paper) ? paper : back).max.y,
+          'the writing hand clears the pad at ' + time);
       }
     }
     if (time < 8.95 || time > 9.6) continue;
     assert.ok(pad.visible && pencil.visible);
     pad.worldToLocal(graphite.localToWorld(p.copy(tip)));
-    assert.ok(Math.abs(p.x) < 0.075 && Math.abs(p.z) < 0.09);
+    assert.ok(over(paper));
     assert.ok(p.y >= paperHeight - 0.0005);
     if (time <= 9.18 || time >= 9.34) {
       assert.ok(Math.abs(p.y - paperHeight) < 0.001);
       assert.equal(Math.sign(p.z), time <= 9.18 ? 1 : -1);
       contacts++;
+      const line = lines[Number(p.z < 0)], { drawRange, attributes } = line.geometry;
+      if (drawRange.count && drawRange.count < line.geometry.index.count) {
+        const j = drawRange.count / 3;
+        const mark = new THREE.Vector3().fromBufferAttribute(attributes.position, j);
+        assert.ok(p.distanceTo(mark) < 0.003, 'the ink follows the graphite');
+        ink++;
+      }
     } else if (p.y - paperHeight > 0.018) lifted = true;
     if (pinched || time <= 9) continue;
     // Measure skinned, morphed fingertips in the shaft's own coordinates.
@@ -149,4 +170,5 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     pinched = true;
   }
   assert.ok(contacts > 50 && lifted && pinched);
+  assert.ok(resting > 210 && carried > 215 && ink > 44);
 });

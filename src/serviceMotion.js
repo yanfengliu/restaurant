@@ -457,7 +457,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
     const distance = Math.hypot(a.x - s.x, a.z - s.z);
     const turn = angleGap(a.yaw, direction);
     const lookAhead = data.task === 'serving' ? 1.15 : 0.52;
-    if (data.task === 'taking-order' && distance < 0.64) action = 'write';
+    if (data.task === 'taking-order' && distance < 1.32) action = 'write';
     yaw = direction + turn * (1 - smooth(distance, 0.005, lookAhead));
     gaze = clamp(turn, -0.43, 0.43) * (1 - smooth(distance, 0, lookAhead + 0.63));
   } else if (s.moving && next) {

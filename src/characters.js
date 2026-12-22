@@ -4,7 +4,7 @@ import { template, surfaceData, surfaceGeometry, gripArc } from './characterSurf
 import { graspHandle } from './turner.js';
 import { holdSandwich } from './sandwich.js';
 import { bitePose } from './cutlery.js';
-import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
+import { writeOrder, dressServer } from './orderPad.js';
 import asset from './assets/character.json' with { type: 'json' };
 
 const clamp = THREE.MathUtils.clamp;
@@ -162,11 +162,18 @@ function armContact(group, side, palm, normal, direction) {
   }
   solveLimb(upper, lower, hand, wrist, bend);
   // Share pronation along the arm rather than collapsing the wrist in one twist.
-  twist(upper, signedPalmTurn(lower, normal) * 0.35);
+  // Follow the same pronation while drawing a pencil. The shortest
+  // signed angle changes branches as the thumb rolls through half a turn.
+  const note = side === 'R' && u.motion.gesture === 'write';
+  const roll = () => {
+    const angle = signedPalmTurn(lower, normal);
+    return note ? Math.max(-2.89, angle > 1.2 ? angle - 2 * Math.PI : angle) : angle;
+  };
+  twist(upper, roll() * 0.35);
   upper.updateWorldMatrix();
   lower.updateWorldMatrix();
   aim(lower, wrist);
-  twist(lower, signedPalmTurn(lower, normal) * 0.65);
+  twist(lower, roll() * 0.65);
   lower.updateWorldMatrix();
   setWorldOrientation(hand, orientation);
 }
@@ -210,19 +217,6 @@ function groundCharacter(group, support) {
 
 // Solve contacts in the actor's frame, then put the wrists back under the
 // skinned armature. The same palm anchors drive utensils and actual tableware.
-const padRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), padAngle);
-// Both offsets are in the solved hand pose. The pencil scales around the
-// three fingertips and the pad around the contact under the backing.
-const pencilRotation = new THREE.Quaternion().setFromAxisAngle(front, pencilAngle);
-const nib = new THREE.Vector3(-0.012, -0.093, 0).applyQuaternion(pencilRotation);
-const pinch = new THREE.Vector3(-0.031, 0.0328, 0.0436);
-const barrel = new THREE.Vector3(-0.012, -0.033, 0).applyQuaternion(pencilRotation);
-const padOffset = new THREE.Vector3(0, 0.0104, 0.065).applyQuaternion(padRotation);
-const padBase = new THREE.Vector3(0, 0.02, -0.024).applyQuaternion(padRotation);
-const padNormal = new THREE.Vector3(-0.149, 0.961, -0.234), padDirection = new THREE.Vector3(0, 0.237, 0.972);
-const penNormal = new THREE.Vector3(-0.899, -0.419, 0.124), penDirection = new THREE.Vector3(-0.008, 0.3, 0.954);
-const padFrame = palmOrientation('L', padDirection, padNormal).invert();
-const penFrame = palmOrientation('R', penDirection, penNormal).invert();
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
 const rimDistance = 0.157, rimRise = 0.054;
@@ -447,32 +441,7 @@ function serviceArms(group, heading, forward, distance, service) {
       reach(group, 'L', weight, offHand, down, forward);
       reach(group, 'R', weight, toolHand, left, forward);
     }
-    if (active === 'write') {
-      // Aim both hands at the same page, even before the supporting wrist arrives.
-      const anchor = new THREE.Vector3(-0.08, 1.147 + wave * 0.005, 0.43);
-      const amount = smooth(weight, 0, 0.955);
-      m.elbows = 0.2;
-      reach(group, 'L', smooth(weight, 0.22, 0.955), anchor.clone().sub(padOffset),
-        padNormal.clone().applyQuaternion(heading), padDirection.clone().applyQuaternion(heading));
-      // Two short strokes. Raise the lead while crossing to the next line.
-      const t = m.writeTime;
-      const first = smooth(t, 0.68, 0.929), second = smooth(t, 1.074, 1.363);
-      const across = smooth(t, 0.945, 1.066);
-      const jump = 1 - smooth(t, 0.6, 0.674) + Math.sin(Math.PI * across) + smooth(t, 1.365, 1.49);
-      const px = -0.036 + 0.092 * (first - across) + 0.068 * second;
-      const pz = 0.022 - 0.043 * across + 0.007 * Math.sin(66 * t);
-      // The graphite has a flat tip. Its lower edge meets the page first.
-      const target = new THREE.Vector3(px, paperHeight + 0.00033 + 0.022 * jump, pz).applyQuaternion(padRotation).add(anchor);
-      m.writing = { first, second };
-      reach(group, 'R', amount, target.sub(nib).sub(pinch),
-        penNormal.clone().applyQuaternion(heading), penDirection.clone().applyQuaternion(heading));
-      // Swing out around the waist as the writing hand crosses the body.
-      if (amount < 1) {
-        const axis = new THREE.Vector3(-1, 0, 1).applyQuaternion(heading).normalize();
-        const arc = new THREE.Quaternion().setFromAxisAngle(axis, 0.52 * Math.sin(Math.PI * amount));
-        setWorldOrientation(u.bones.upperArmR, worldOrientation(u.bones.upperArmR).premultiply(arc));
-      }
-    }
+    if (active === 'write') writeOrder(group, weight, wave, reach);
     if (active === 'clean') {
       reach(group, 'L', weight, new THREE.Vector3(-0.16, 1.005, 0.52 - 0.025 * wave), down, forward);
       reach(group, 'R', weight, new THREE.Vector3(0.12 + wave * 0.16, 1.002, 0.56 + 0.06 * Math.cos(clock * 5.2 + u.seed)), down, forward);
@@ -592,7 +561,9 @@ function serviceArms(group, heading, forward, distance, service) {
 function animateTools(group) {
   const u = group.userData, m = u.motion;
   if (!u.tools) return;
+  if (u.notebook) dressServer(group);
   for (const tool of u.tools) {
+    if (tool.name === 'write') continue;
     tool.visible = tool.name === m.gesture && m.actionWeight > 0.08;
     if (!tool.visible) continue;
     const side = tool.name === 'cook' && m.flip ? 'L' : tool.userData.side;
@@ -600,27 +571,6 @@ function animateTools(group) {
     tool.position.copy(u.palms[side]).applyMatrix4(bone.matrixWorld);
     group.worldToLocal(tool.position);
     tool.scale.setScalar(smooth(m.actionWeight, 0.08, 0.55));
-    if (tool.name === 'write' && m.writing) {
-      const { first, second } = m.writing;
-      const size = smooth(m.actionWeight, 0.7, 0.97);
-      tool.visible = size > 0.0001;
-      tool.scale.setScalar(size);
-      // Carry both props with the wrists through the reach and release.
-      const frame = group.quaternion.clone().invert().multiply(worldOrientation(bone)).multiply(side === 'R' ? penFrame : padFrame);
-      tool.quaternion.copy(frame).multiply(side === 'R' ? pencilRotation : padRotation);
-      if (side === 'R') {
-        tool.position.add(pinch.clone().addScaledVector(barrel, 1 - size).applyQuaternion(frame));
-      } else {
-        tool.position.add(padOffset.clone().addScaledVector(padBase, 1 - size).applyQuaternion(frame));
-        for (const line of tool.userData.lines) {
-          const t = line.userData.row ? second : first;
-          const width = (line.userData.row ? 0.068 : 0.092) * t;
-          line.visible = t > 0;
-          line.scale.x = width;
-          line.position.x = -0.036 + width / 2;
-        }
-      }
-    }
     if (tool.name === 'cook') {
       const held = turnerInHand[Number(Boolean(m.flip))];
       tool.quaternion.copy(group.quaternion).invert().multiply(worldOrientation(bone)).multiply(held.rotation);
@@ -744,7 +694,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   } else if (motion.gesture === 'write') {
     // Ease into the reach and let an interrupted reach reverse smoothly.
     const rate = motion.writeRate || 0, step = 26 * dt;
-    motion.writeRate = clamp(active ? 1.53 : -1.7, rate - step, rate + step);
+    motion.writeRate = clamp(active ? 0.977 : -1.02, rate - step, rate + step);
     motion.actionWeight = initial ? Number(Boolean(active))
       : clamp((motion.actionWeight || 0) + motion.writeRate * dt, 0, 1);
     if (!motion.actionWeight || motion.actionWeight === 1) motion.writeRate = 0;
@@ -942,9 +892,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const relaxed = service && !motion.carry && !motion.touch ? 0.145 * (1 - w) : 0;
   let gripL = relaxed, gripR = relaxed;
   if (hold === 'write') {
-    const take = smooth(w, 0, 0.7);
+    const take = smooth(w, 0, 0.432);
     gripL = THREE.MathUtils.lerp(relaxed, 0.037, take);
-    gripR = THREE.MathUtils.lerp(relaxed, 0.921, take);
+    const close = smooth(w, 0.365, 0.45);
+    gripR = THREE.MathUtils.lerp(relaxed, 0.921 * (0.35 + 0.65 * close), smooth(w, 0, 0.365));
   }
   if (motion.fork) gripR = 0.96 * motion.fork.grip;
   if (motion.curl) gripR = motion.curl;

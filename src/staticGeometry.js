@@ -134,6 +134,26 @@ export function staticGeometry(scene, onLayer) {
   return { replace, repeat, clear, dispose };
 }
 
+// Small rigid accessories share a single finish. Assemble them in prop
+// coordinates before they move with a bone or enter the room.
+export function solidProp(group, paint) {
+  const sources = [];
+  let vertices = 0, indices = 0;
+  for (const part of group.children) {
+    part.updateMatrix();
+    part.matrixWorld.copy(part.matrix);
+    for (const child of part.children) child.updateWorldMatrix(false, true, true);
+    part.traverse(node => {
+      if (!node.isMesh) return;
+      sources.push(node);
+      const geometry = node.geometry;
+      vertices += geometry.attributes.position.count;
+      indices += geometry.index?.count ?? geometry.attributes.position.count;
+    });
+  }
+  return combine({ paint, sources, vertices, indices });
+}
+
 function combine({ paint, sources, vertices, indices }) {
   const geometry = new THREE.BufferGeometry();
   const attribute = (name, size) => {

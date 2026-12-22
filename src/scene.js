@@ -23,7 +23,7 @@ import { basin, cabinetSlots, hoodLift, kitchen, openRange, pass, rackPose, rack
 import { createCuisine, warmPatty, warmBurger } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
-import { staticGeometry } from './staticGeometry.js';
+import { staticGeometry, solidProp } from './staticGeometry.js';
 import { WASH_SECONDS, serviceFront } from './engine.js';
 import { createFryer, FRYER } from './fryer.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -431,7 +431,14 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     characters.add(group);
     return group;
   }
-  const utensils = createUtensils(tools);
+  const leather = material('#ffffff', { vertexColors: true, roughness: 0.59 });
+  lights.bind(leather);
+  const utensils = createUtensils({ ...tools, groupProp(group) {
+    const mesh = solidProp(group, leather);
+    clearChildren(group);
+    geometries.add(mesh.geometry);
+    group.add(mesh);
+  } });
   const contacts = ambientContacts(scene);
   const rinse = createRinse(scene, lights);
   const hearth = createHearth(scene, { addMesh, material, clearChildren, burgerParts, fryPieces, panFood });
