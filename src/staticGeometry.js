@@ -6,12 +6,24 @@ import * as THREE from 'three';
 export function staticGeometry(scene, onLayer) {
   const layers = new Map(), surfaces = new Map();
 
-  function surface(material) {
+  // Three caches the last geometry variant on the material. Alternating
+  // fixed and instanced meshes on one finish forces a shader lookup on
+  // every switch, including the separate directional shadow pass.
+  const repeatedDepth = new THREE.MeshDepthMaterial();
+
+  function surface(material, repeated) {
     // Merge ordinary painted surfaces by finish. Other materials (glass,
     // decals, lights and mapped finishes) retain their exact shader settings.
-    if (!material.isMeshStandardMaterial || material.map || material.aoMap || material.transparent ||
-        material.emissive.getHex() || material.side !== THREE.FrontSide) return material;
-    const key = [material.roughness, material.metalness, material.flatShading].join('/');
+    if (!material.isMeshStandardMaterial) return material;
+    if (material.map || material.aoMap || material.transparent || material.emissive.getHex() ||
+        material.side !== THREE.FrontSide) {
+      if (!repeated) return material;
+      // Keep the mapped or translucent finish, including shared textures.
+      // The layer callback installs its lighting on the new instance.
+      if (!surfaces.has(material)) surfaces.set(material, material.clone());
+      return surfaces.get(material);
+    }
+    const key = [material.roughness, material.metalness, material.flatShading, repeated].join('/');
     if (!surfaces.has(key)) {
       const paint = material.clone();
       paint.color.set(0xffffff);
@@ -32,12 +44,12 @@ export function staticGeometry(scene, onLayer) {
     layers.delete(name);
   }
 
-  function gather(roots, exclude) {
+  function gather(roots, exclude, repeated = false) {
     const buckets = new Map();
     function collect(node) {
       if (!node.visible || exclude?.(node)) return;
       if (node.isMesh) {
-        const paint = surface(node.material);
+        const paint = surface(node.material, repeated);
         const key = [paint.id, node.castShadow, node.receiveShadow, node.renderOrder].join('/');
         let bucket = buckets.get(key);
         if (!bucket) {
@@ -80,12 +92,14 @@ export function staticGeometry(scene, onLayer) {
     const layer = new THREE.Group(), sets = [];
     for (const roots of variants.values()) {
       if (!roots.length) continue;
-      const meshes = gather([roots[0]]), origin = roots[0].matrixWorld.clone().invert();
+      const meshes = gather([roots[0]], null, true), origin = roots[0].matrixWorld.clone().invert();
       const draws = meshes.map(mesh => {
         mesh.geometry.applyMatrix4(origin);
         const draw = new THREE.InstancedMesh(mesh.geometry, mesh.material, roots.length);
         draw.castShadow = mesh.castShadow; draw.receiveShadow = mesh.receiveShadow;
         draw.renderOrder = mesh.renderOrder;
+        if (draw.castShadow && !mesh.material.alphaTest && !mesh.material.alphaToCoverage &&
+            !mesh.material.displacementMap && !mesh.material.clipShadows) draw.customDepthMaterial = repeatedDepth;
         draw.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         layer.add(draw);
         return draw;
@@ -115,6 +129,7 @@ export function staticGeometry(scene, onLayer) {
     for (const name of layers.keys()) clear(name);
     for (const material of surfaces.values()) material.dispose();
     surfaces.clear();
+    repeatedDepth.dispose();
   }
   return { replace, repeat, clear, dispose };
 }

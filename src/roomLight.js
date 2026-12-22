@@ -125,7 +125,7 @@ export function roomLight(profile = 'lunch') {
 
   // Skip the road, vegetation beyond the lot and purely diagnostic geometry.
   const indoor = new Set(['floors', 'architecture', 'furnishings', 'appliances', 'seating',
-    'cutlery', 'ceiling', 'contents', 'wash-hoods', 'wash-gauges']);
+    'cutlery', 'ceiling', 'contents', 'wash-hoods', 'wash-gauges', 'portals', 'dial', 'receiving-shutter', 'fry-baskets']);
   function layer(name, meshes) {
     if (indoor.has(name)) for (const mesh of meshes.children) bind(mesh.material);
   }

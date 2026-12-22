@@ -105,3 +105,50 @@ test('a moving chair updates its instances and hit surface without rebaking upho
   geometry.dispose();
   material.dispose();
 });
+
+test('repeated and fixed furniture keep distinct program variants for color and depth', () => {
+  const scene = new THREE.Scene(), batches = staticGeometry(scene);
+  const source = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: '#c32f54' }));
+  source.castShadow = true;
+  const fixed = batches.replace('bench', [source]).children[0];
+  batches.repeat('stools', [[source, source.clone()]]);
+  batches.repeat('chairs', [[source]]);
+  const stools = scene.getObjectByName('stools').children[0], chair = scene.getObjectByName('chairs').children[0];
+  assert.ok(stools.material !== fixed.material);
+  assert.equal(stools.material, chair.material);
+  assert.deepEqual(stools.geometry.attributes.color.array, fixed.geometry.attributes.color.array);
+  assert.ok(stools.customDepthMaterial?.isMeshDepthMaterial);
+  assert.equal(stools.customDepthMaterial, chair.customDepthMaterial);
+  assert.notEqual(stools.customDepthMaterial, fixed.customDepthMaterial);
+  let disposals = 0;
+  for (const material of [fixed.material, stools.material, stools.customDepthMaterial]) {
+    material.addEventListener('dispose', () => disposals++);
+  }
+  batches.clear('chairs');
+  assert.equal(disposals, 0);
+  batches.dispose();
+  assert.equal(disposals, 3);
+  source.geometry.dispose();
+  source.material.dispose();
+});
+
+test('repeated glazing shares its source map and keeps transparency in the separate finish', () => {
+  const scene = new THREE.Scene(), batches = staticGeometry(scene);
+  const map = new THREE.Texture(), material = new THREE.MeshStandardMaterial({ map, transparent: true, opacity: 0.3 });
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(), material);
+  batches.repeat('doors', [[glass]]);
+  const panel = scene.getObjectByName('doors').children[0];
+  assert.ok(panel.material !== material);
+  assert.equal(panel.material.map, map);
+  assert.equal(panel.material.opacity, 0.3);
+  assert.equal(panel.material.transparent, true);
+  assert.deepEqual(panel.geometry.attributes.uv.array, glass.geometry.attributes.uv.array);
+  let released = 0;
+  map.addEventListener('dispose', () => released++);
+  material.addEventListener('dispose', () => released++);
+  batches.dispose();
+  assert.equal(released, 0);
+  glass.geometry.dispose();
+  map.dispose();
+  material.dispose();
+});

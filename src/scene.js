@@ -226,6 +226,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const blocks = avenue(scene, tools);
   const street = traffic(tools, batches);
   const delivery = receiving(scene, { ...tools, ingredientModel }, batches, lights, groundAt);
+  // All people use the same skin and morph channels in the sun shadow.
+  const skinDepth = new THREE.MeshDepthMaterial();
+  delivery.actor.userData.mesh.customDepthMaterial = skinDepth;
   faces.prepare(delivery.actor);
   const roof = ceiling({ ...tools, clearChildren }, batches);
   let resetPorter = true, visit, roofDirty = true;
@@ -254,8 +257,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         // Service props belong to the scene and are rebuilt/reparented by the
         // supply sync after an actor is replaced or removed.
         for(const ware of [...node.userData.carried.children])node.userData.carried.remove(ware);
-        node.traverse(part => { if (part.geometry && !geometries.has(part.geometry)) owned.add(part.geometry); });
         faces.release(node);
+        node.traverse(part => { if (part.geometry && !geometries.has(part.geometry)) owned.add(part.geometry); });
         node.userData.disposeCharacter(); characters.delete(node);
       }
     });
@@ -422,6 +425,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   function personModel(data, isStaff = true) {
     const group = createCharacter(data, isStaff);
+    group.userData.mesh.customDepthMaterial = skinDepth;
     characters.add(group);
     return group;
   }
@@ -1307,7 +1311,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       return pixel;
     },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();faces.dispose();indirect?.dispose();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();faces.dispose();skinDepth.dispose();indirect?.dispose();batches.dispose();hearth.dispose();delivery.dispose();rinse.dispose();contacts.dispose();lights.dispose();releaseSky();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();
