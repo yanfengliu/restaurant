@@ -17,6 +17,20 @@ Codex owns direction, rendering, animation, controls, integration and acceptance
 
 Frame the restaurant as a sunlit neighborhood trattoria. Build dimension through materials, architecture, plants, crafted furniture and light. Combine static geometry while retaining interactive sources for picking. Separate the high-frequency camera and pose work from layout and inventory synchronization. Use deterministic routes, task-facing poses, distance-driven footwork and hand contacts. Compare actual browser views against the baseline and the studied service and construction evidence in [research](../../research.md).
 
+### Dinner service proof
+
+The owner confirmed the restaurant remains the subject. Use the real starter at seed 741852 with a seated guest at 7.50 s. Press Space to resume. Sam takes the order, Alex works at the lit stove, Sam lifts the burger and walks it back, and the diner eats. At 25.50 s the original diner must own that dish, the burner must have gone out and the waiter must be free for a second order. Disabling serving before assignment should block that chain without changing the fixed clock, furniture or starting supplies.
+
+The camera opens on the kitchen and dining room together. Eye movement should follow the order from the nearest seated guest to the active stove and back. Repeat a full room view and a low three-quarter view of the meal handoff. Keep the opposite side at low pitch and a new seed out of tuning until acceptance. Use a 1920 by 1080 production buffer with native MSAA, no scaling or frame generation. Target p95 below 4.17 ms after warmup on the local discrete GPU and check 2560 by 1440 separately.
+
+| Test | Observable success | Giveaway to reject |
+| --- | --- | --- |
+| Normal cutaway, 7.5 to 25.5 s | Order, heat and setting down the meal are visible without diagnostics. The plate has exactly one owner through the handoff. | A waiter walks empty-handed, a meal appears twice or the cooker remains active after completion. |
+| Low three-quarter view on the same run | Feet meet the floor, utensils follow the working hand and a diner changes from waiting to eating. Test the actual skin and hand transforms as well as the pixels. | Rigid shoulders, a hovering dish, sudden pose changes or sliding between quarter-second updates. |
+| Full and cutaway walls plus a movable worktop | Warm side light reads across wood, brass and glass. Occlusion moves with the furnishing and the object remains clickable. | Orphan shadows, flickering floor seams, a blocked camera or people crossing obvious solid objects. |
+
+Compare fixed-step results at different display rates, test a blocked and reopened entrance, crowded staffing, multiple seeds, reloads and ware conservation. Inspect matched replays and deliberate closeups after substantial corrections. Use fresh blind comparisons at the first complete service pass and before final delivery. The [research notes](../../research.md) distinguish design references from calibrated measurements.
+
 ## Acceptance criteria
 
 - [ ] Retain matched before and after captures, portraits, close action, real continuous motion, fixed and exploratory desktop views with working controls in the local gallery.
@@ -27,11 +41,11 @@ Frame the restaurant as a sunlit neighborhood trattoria. Build dimension through
 
 ## Implementation steps
 
-- [ ] Pin a playable baseline and capture initial performance and visual evidence.
+- [x] Pin a playable baseline and capture initial performance and visual evidence.
 - [ ] Reduce draw and frame costs, remodel the restaurant and neighborhood, and improve framing and interface legibility.
 - [ ] Integrate wardrobe and logistics with action-specific animation, then replay service and tune from observations.
 - [ ] Review the exact revision, verify the outcome and retain the gallery and relevant measurements.
 
 ## Outcome
 
-The original main checkout was clean and four commits ahead of its tracking branch. Baseline and verification are in progress.
+The original main checkout was clean and four commits ahead of its tracking branch. The offline gallery at output/gallery/living-restaurant/index.html has the baseline room, close views and clip. The original production run at 1080p on the RTX 4090 took 5.9 ms median and 11.6 ms p95 at 3×, with 2,271 median draws. The first batching pass took 1.8 and 2.7 ms with 54 draws in a comparable 12-second run. Updated art, service and verification remain in progress.
