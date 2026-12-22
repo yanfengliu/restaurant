@@ -32,7 +32,7 @@ The game saves automatically in this browser every 30 seconds. The gear menu inc
 
 ## Development
 
-Vanilla JavaScript modules, Vite 8.3.4, and Three.js 0.186.1. Geometry, interface illustrations, and game content are authored in the project. No art download or account is needed at runtime.
+Vanilla JavaScript modules, Vite 8.4.4, and Three.js 0.186.1. Geometry, interface illustrations, and game content are authored in the project. No art download or account is needed at runtime.
 
 ```sh
 npm run check
@@ -51,5 +51,11 @@ node scripts/check-character.mjs --export tmp/character-export
 Add `--evidence` to the Blender command to save the editable scene and posed renders. Numerical export checks cover topology, weights, fixed cross-tool landmarks and lifecycle/pose regressions; rendered appearance and movement still require browser inspection.
 
 The development server exposes a read-only `window.__cornerTable` inspection helper for input-driven browser verification. Production builds omit that helper.
+
+### Measure frame time
+
+After building, run `node scripts/benchmark.mjs --width 1920 --height 1080 --seconds 15` with an existing Playwright installation. Set `PLAYWRIGHT_PATH` to its `index.mjs` if installed outside this project and `CHROME_PATH` to use a particular browser executable. The benchmark uses a temporary local server, an isolated headless browser and a running lunch service at 3×. Use `--speed 1` for normal service, `--save path.json` for the same starting state across builds, and `--capped` to keep the browser's default frame pacing.
+
+The default run uncaps presentation to estimate rendering headroom. Compare the reported drawing buffer, backend, callback work and frame intervals against 4.17 ms for 240 Hz. These timings include the game's real animation callbacks. They do not measure a physical monitor. WebGL draw counts are collected separately after the timed run.
 
 Research and scope notes live in [docs/research.md](docs/research.md).
