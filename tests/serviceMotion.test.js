@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Group, Vector3 } from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
 import { choreograph, passOnRight, placeSetting, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
-import { createGame, tick } from '../src/engine.js';
+import { createGame, tick, dispatch, serialize, deserialize } from '../src/engine.js';
 
 test('route samples use fixed endpoints, preserve corners, and reconcile loads and edits', () => {
   const data = { x: 5, z: 2 };
@@ -107,4 +107,21 @@ test('the burger travels from burner to table once on a level palm at 30, 60, 14
       assert.ok(difference < 5 / 30, rate + ' Hz, sample ' + i + ', difference ' + difference);
     });
   }
+});
+
+test('single step advances one service beat only while paused and retains the fractional clock', () => {
+  const game = createGame();
+  tick(game, 20.0625);
+  const normal = deserialize(serialize(game));
+  assert.equal(dispatch(game, { type: 'STEP' }).ok, false);
+  assert.equal(game.elapsed, 20);
+  dispatch(game, { type: 'SPEED', speed: 0 });
+  for (let i = 0; i < 12; i++) {
+    tick(normal, 0.25);
+    assert.equal(dispatch(game, { type: 'STEP' }).ok, true);
+    assert.equal(game.speed, 0);
+    assert.equal(game.accumulator, 0.0625);
+    assert.deepEqual({ ...game, speed: 1 }, normal);
+  }
+  assert.equal(game.guests[0].state, 'eating');
 });

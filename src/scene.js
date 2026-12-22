@@ -602,9 +602,8 @@ export function createScene(container, callbacks = {}) {
       u.plan = servicePlan(game, u.data, findObject, findWare);
     }
   }
-  function animateService(elapsed) {
-    const fraction = game.accumulator, time = game.elapsed + fraction;
-    const dt = elapsed * game.speed, paused = game.speed === 0;
+  function animateService(dt, fraction = game.accumulator, paused = game.speed === 0) {
+    const time = game.elapsed + fraction;
     hearth.draw(time);
     // Compute paths first so every pair uses positions from the same frame.
     for (let i = 0; i < actors.length; i++) {
@@ -1034,7 +1033,7 @@ export function createScene(container, callbacks = {}) {
     refreshGeometry();
     needsRender = false;
     dt = Math.min(dt, 0.1);
-    if (game) animateService(dt);
+    if (game) animateService(dt * game.speed);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();
@@ -1050,7 +1049,7 @@ export function createScene(container, callbacks = {}) {
 
   return {
     draw, follow, frameRoom,
-    update(nextGame, layout = true) {
+    update(nextGame, layout = true, stepping = false) {
       if(disposed)return;
       const replaced=game&&game!==nextGame;game=nextGame;
       needsRender = true;
@@ -1058,6 +1057,11 @@ export function createScene(container, callbacks = {}) {
         syncLand(); syncFloors(); syncObjects(); updateCutaway();
       } else if (view === 'hygiene') syncFloors();
       syncDishwashers(); syncPeople(replaced); syncTableProps(); syncSupplies(); syncService(replaced);
+      if (stepping) {
+        // Run the pose through the same arrival and turn as a playing quarter
+        // second. Draw only the endpoint. The simulation stays paused.
+        animateService(0.25, game.accumulator, false);
+      }
       if (replaced) frameRoom();
       if (layout || replaced || tool || hoveredId) updateHoverVisual();
     },

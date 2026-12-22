@@ -1173,6 +1173,10 @@ export function dispatch(game, action) {
       }
       entry.enabled = !entry.enabled; return outcome(true, `${recipe.name} ${entry.enabled ? 'added to' : 'removed from'} the menu.`);
     }
+    case 'STEP':
+      if (game.speed !== 0) return outcome(false, 'Pause before stepping through service.');
+      step(game, STEP);
+      return outcome(true, 'Advanced one service step.');
     case 'SPEED':
       if (![0, 1, 2, 3].includes(action.speed)) return outcome(false, 'Choose pause, normal, double or triple speed.');
       game.speed = action.speed; return outcome(true, action.speed === 0 ? 'Game paused.' : `Speed set to ${action.speed}×.`);

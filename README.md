@@ -24,11 +24,15 @@ Open the localhost URL printed by Vite. The starter bistro begins service immedi
 - **Finances:** watch sales, expenses, cash, and service activity.
 - **Goals:** choose from six restaurant challenges or play freely.
 
-Use **WASD**, **Shift-drag**, or middle-drag to pan the camera, **right-drag** to orbit, and scroll to zoom around the pointer. **Q / E** rotate the view. Double-click a guest or employee, or select them and press **F**, to follow their shift. Pan to stop tracking and press **Home** to return to the room cutaway. **B** opens Build, **M** opens Menu, **R** rotates furniture, **Delete** selects removal, **Space** pauses, and **Esc** cancels. The camera controls also offer an overhead view and full, cutaway, or low walls. Use Catalog or Build to reopen the construction catalog, or Esc / Cancel to clear the active tool.
+Use **WASD**, **Shift-drag**, or middle-drag to pan the camera, **right-drag** to orbit, and scroll to zoom around the pointer. **Q / E** rotate the view. Double-click a guest or employee, or select them and press **F**, to follow their shift. Pan to stop tracking and press **Home** to return to the room cutaway. **B** opens Build, **M** opens Menu, **R** rotates furniture, **Delete** selects removal, **Space** pauses, **.** advances a paused service by 0.25 seconds, and **Esc** cancels. The camera controls also offer an overhead view and full, cutaway, or low walls. Use Catalog or Build to reopen the construction catalog, or Esc / Cancel to clear the active tool.
 
 The calendar uses 15 simulation seconds per game day and 30 days per month. Wages accrue after hiring while simulation time advances, and are paid at each day boundary or when an employee is dismissed. Dishwashers wait for five dirty dishes, wash unattended, then staff return clean dishes to cabinets; sinks retain their single-dish process. Pause and speed controls affect service and deliveries together.
 
 The game saves automatically in this browser every 30 seconds. The gear menu includes explicit save, load, and new restaurant controls. Version 2 saves retain stock, reusable dishes, deliveries, and employee priorities; valid version 1 saves migrate on load using the existing browser save key. Browser storage is local to the browser and origin; clearing it removes the save. If a save cannot be loaded, automatic saving stops and the original save stays untouched until you explicitly choose Save or New Restaurant.
+
+## Reproduce dinner service
+
+Run `node scripts/replay.mjs` from this checkout with Playwright, a Chromium browser and FFmpeg already installed. Set `PLAYWRIGHT_PATH` to the Playwright module's `index.mjs` if it is outside this project. Optionally set `CHROME_PATH` and `FFMPEG_PATH` to executable paths. Pass `--stills-only` to skip the video encoder. The script creates its own local server and temporary headless browser. It verifies a seed 741852 starter, uses Space to resume at 7.50 seconds and follows one plate from the range to a diner by 25.50 seconds. It writes the inputs, camera projections, display settings, times, state checks and captures under `output/gallery/living-restaurant/replays`.
 
 ## Development
 
