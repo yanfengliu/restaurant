@@ -95,3 +95,7 @@ Contact with one point on the writing pad hid pencil crossings and a jump when t
 A turn close to half a circle can reverse when sampled at another display rate. Use the next bend to settle the sign, check left and right shoe surfaces, and watch the last step into the chair. Walking distance alone does not show a shoe rotating in place.
 
 A palm can stay on a prop while a forearm flips. Measure all the joints into the preceding and following task in tests/armMotion.test.js. For a dish arriving at the table, subtract the first credited tick before blending out of the waiting pose. For the turner, check the working hand against the opposite arm in tests/turner.test.js.
+
+A clear palm does not guarantee that a cuff clears the table or that a thumb rests on the visible side of a menu. Sweep the triangles from both sides and include the change of grip. Check the approach, cancellation, pickup and release in tests/armMotion.test.js, tests/menu.test.js and tests/chair.test.js.
+
+A person looking at a moving colleague can appear to miss even with the right target. The other head may still be in the preceding pose or the target beyond comfortable eye rotation. Finish posing the pair, share the turn with the head and check both irises on the rendered mesh, including a detail swap, in tests/gaze.test.js.
