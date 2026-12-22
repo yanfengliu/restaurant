@@ -5,6 +5,7 @@ import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { skillet, skilletGrip, SKILLET } from './skillet.js';
 import { plateEntree } from './panTransfer.js';
 import { turner } from './turner.js';
+import { startSteam, vapour } from './vapour.js';
 import { searPatty } from './patty.js';
 import { RECIPES } from './catalog.js';
 
@@ -75,58 +76,9 @@ export function createUtensils(kit) {
   };
 }
 
-const temp = new THREE.Object3D();
-const axis = new THREE.Vector3(0, 0, 1);
-// A thin, backlit column of vapour with a soft edge and a rising curl.
-// Fade out parcels emitted before a burner shut off. Don't restart on pause.
-function vapour(scene) {
-  const material = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
-    uniforms: { clock: { value: 0 } },
-    vertexShader: `
-      varying vec2 coord;
-      varying vec3 cycle;
-      void main(){
-        coord = uv;
-        cycle = instanceColor;
-        vec4 p = modelViewMatrix * instanceMatrix * vec4(0.,0.,0.,1.);
-        p.xy += position.xy;
-        gl_Position = projectionMatrix * p;
-      }`,
-    fragmentShader: `
-      uniform float clock;
-      varying vec2 coord;
-      varying vec3 cycle;
-      void main(){
-        float y = coord.y;
-        float t = clock * 3.8 + cycle.b;
-        float x = coord.x - .5;
-        float u = x + (.03 + y * .1) * sin(y * 7. - t * .65) + y * .056 * cos(t);
-        float haze = exp(-u*u/(.005+y*.045));
-        float v = u + .055 * sin(13.*y-t*1.5) + .04 * sin(u*13. + t);
-        float curl = exp(-v*v/(.00042 + .008*y));
-        float w = u + .09*cos(y*9.-t);
-        float rim = exp(-w*w/(.001+.003*y));
-        float body = (haze*.135+curl*.28+rim*.14) * smoothstep(0.,.09,y) * (1.-smoothstep(.25,1.,y));
-        float life = smoothstep(0.,.16,cycle.r-y)*(1.-smoothstep(-.09,.09,cycle.g-y));
-        gl_FragColor = vec4(1.,.98,.9,body*life);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const mist = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.53, 0.91), material, 64);
-  mist.frustumCulled = false; mist.visible = false;
-  mist.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mist.setColorAt(0, new THREE.Color());
-  mist.instanceColor.setUsage(THREE.DynamicDrawUsage);
-  scene.add(mist);
-  return mist;
-}
-
 export function createHearth(scene, { addMesh, material, clearChildren, burgerParts, fryPieces, panFood }) {
   const glow = new THREE.PointLight(0x559bff, 0, 1.68, 2);
   const mist = vapour(scene);
-  const cycle = new THREE.Color();
   const pans = new Map(), poses = new Map();
   const duration = new Map(RECIPES.map(item => [item.id, item.cookTime]));
   scene.add(glow);
@@ -197,6 +149,7 @@ export function createHearth(scene, { addMesh, material, clearChildren, burgerPa
       record.start = now - order.progress;
       record.end = record.start + duration.get(order.recipeId);
       record.rotation = source.rotation.y;
+      startSteam(record, order.recipeId);
       if (record.frying) {
         poses.set(cook.id, record.fryer.motion);
         continue;
@@ -212,7 +165,9 @@ export function createHearth(scene, { addMesh, material, clearChildren, burgerPa
       }
     }
     for (const record of pans.values()) {
-      if (record.active || record.frying) continue;
+      if (record.active) continue;
+      if (record.cutoff > now) record.cutoff = now;
+      if (record.frying) continue;
       if (record.recipe) {
         record.end = Math.min(now, record.end);
         record.pan.position.copy(record.base);
@@ -225,8 +180,7 @@ export function createHearth(scene, { addMesh, material, clearChildren, burgerPa
   }
   function draw(clock) {
     let moved = false;
-    glow.intensity = 0; mist.count = 0;
-    mist.material.uniforms.clock.value = clock;
+    glow.intensity = 0;
     for (const p of pans.values()) {
       p.pan.visible = !p.frying;
       const lift = p.dish ? plateEntree(p, clock) : 0;
@@ -244,20 +198,12 @@ export function createHearth(scene, { addMesh, material, clearChildren, burgerPa
         glow.intensity = 0.18 * p.jets.scale.y;
         glow.position.copy(p.base); glow.position.y += SKILLET.portY + 0.008;
       }
-      if (!p.active && (clock - p.end > 1.25 || p.end > clock)) continue;
-      if (mist.count >= mist.instanceMatrix.count) continue;
-      temp.position.copy(p.pan.position); temp.position.y += 0.425;
-      temp.updateMatrix();
-      mist.setMatrixAt(mist.count, temp.matrix);
-      cycle.setRGB(Math.min(1.2, (clock - p.start) * 1.32), p.active ? -0.2 : Math.min(1.1, (clock - p.end) * 1.36), p.start);
-      mist.setColorAt(mist.count++, cycle);
     }
-    mist.visible = mist.count > 0;
-    if (mist.visible) mist.instanceMatrix.needsUpdate = mist.instanceColor.needsUpdate = true;
+    mist.draw(pans.values(), clock);
     return moved;
   }
   function dispose() {
-    mist.geometry.dispose(); mist.material.dispose(); mist.dispose(); glow.dispose();
+    mist.dispose(); glow.dispose();
     for (const record of pans.values()) record.fryer?.dispose();
     pans.clear();
   }
