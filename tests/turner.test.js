@@ -105,7 +105,7 @@ function shift(t, rate, startHeading) {
     if (time >= 15.75 && time < 16.44) {
       carrying++;
       assert.ok(Math.hypot(center.x - patty.position.x, center.z - patty.position.z) < 0.0001);
-      const bottom = patty.position.y + 0.9 * 0.046;
+      const bottom = patty.position.y + 0.031716;
       assert.ok(Math.abs(center.y + 0.0014 - bottom) < 0.0004, 'under the patty');
       assert.ok(center.y > 0.1 + hotRing.y + 0.048);
     }

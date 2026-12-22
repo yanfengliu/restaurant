@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ITEMS } from './catalog.js';
+import { crownTop, pattyBottom, pattyThickness } from './burgerSize.js';
 import { SKILLET } from './skillet.js';
 import { workPan, liftBurger } from './cookMotion.js';
 
@@ -41,30 +42,40 @@ export function panPlacement(station, cook) {
 // lower bun and dressed crown on the pass, move the patty on the spatula,
 // close the sandwich and centre it. All poses are world-space, in metres.
 export function plateBurger(parts, pan, plate, rotation, remaining, pose, approach) {
-  workPan(pose, pan, approach?.yaw ?? rotation, approach?.flip || false, remaining, 0.0306, true);
+  workPan(pose, pan, approach?.yaw ?? rotation, approach?.flip || false, remaining, pattyThickness - 0.00118, true);
   const [heel, patty, top] = parts;
   const smooth = THREE.MathUtils.smoothstep;
   const time = 2.35 - remaining;
   const lift = smooth(time, 0.34, 1.11);
   const close = smooth(time, 1.32, 1.95);
+  const reach = smooth(time, 1.423, 1.91);
   const centre = smooth(time, 1.81, 2.23);
-  const offset = (1 - centre) * 0.089;
+  const offset = (1 - centre) * 0.07;
   const dx = Math.cos(rotation) * offset, dz = -Math.sin(rotation) * offset;
   heel.position.copy(plate);
   heel.position.x -= dx; heel.position.z -= dz;
+  // Both halves lean on the sloped porcelain. The heel rolls back onto
+  // its flat base as the cook slides it towards the middle of the plate.
+  const rim = smooth(offset, 0.035, 0.061);
+  const settle = -rim * (0.01 + Math.max(0, offset - 0.063) * 3.5);
+  heel.rotation.set(0, rotation, settle, 'YXZ');
+  heel.position.y += rim * 0.00008 + Math.max(0, offset - 0.0637) * 0.171;
   patty.rotation.set(0, rotation, 0);
   patty.position.copy(pan);
-  // The underside of the patty is 46 mm above the plate at full size.
-  patty.position.y += SKILLET.floorY - 0.9 * 0.046;
+  patty.position.y += SKILLET.floorY - pattyBottom + 0.000003;
   patty.position.lerp(heel.position, lift);
   patty.position.y += 0.151 * Math.sin(lift * Math.PI);
   top.position.copy(heel.position);
-  top.position.x += dx * 2 * (1 - close);
-  top.position.z += dz * 2 * (1 - close);
-  top.position.y += 0.157 * Math.sin(close * Math.PI) - 0.056 * (1 - close);
+  // Clear the meat and the steel before moving the crown across.
+  top.position.x += dx * 2 * (1 - reach);
+  top.position.z += dz * 2 * (1 - reach);
+  top.rotation.set(0, rotation, 0.086 * (1 - close), 'YXZ');
+  top.position.y = plate.y + 0.139 * Math.sin(close * Math.PI) - 0.02218 * (1 - close);
+  top.position.y += (heel.position.y - plate.y) * close;
   liftBurger(pose, pan, patty, time, lift);
-  pose.cover.copy(top.position);
-  pose.cover.y += 0.167 + 0.051 * smooth(time, 2.1, 2.35);
+  patty.rotateZ(settle * smooth(time, 1.433, 1.595));
+  pose.cover.set(0, crownTop + 0.021 + 0.051 * smooth(time, 2.1, 2.35), 0.026)
+    .applyQuaternion(top.quaternion).add(top.position);
 }
 
 // The game reserves cabinet capacity before a busser picks anything up.

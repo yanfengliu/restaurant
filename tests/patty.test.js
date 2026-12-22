@@ -115,19 +115,19 @@ test('the textured patty sits on the flat pan and leaves clearance under the rim
     assert.ok(r * meat.scale.x < SKILLET.floorRadius - 0.05);
     const k = Math.floor(24 * (Math.atan2(z, x) / (2 * Math.PI) + 0.5)) % 24;
     edge[k] = Math.max(r, edge[k]);
-    if (r < 0.068 && y > 0.075 && normal.getY(i) < 0.95) relief++;
+    if (r < 0.05 && y > 0.056 && normal.getY(i) < 0.95) relief++;
   }
-  assert.ok(Math.max(...edge) - Math.min(...edge) > 0.012);
+  assert.ok(Math.max(...edge) - Math.min(...edge) > 0.009);
   assert.ok(relief > 20);
-  meat.position.y = SKILLET.floorY - 0.9 * 0.046;
+  meat.position.y = SKILLET.floorY - 0.031716;
   pan.updateMatrixWorld();
   meat.updateMatrixWorld();
   const bounds = new Box3().setFromObject(meat, true);
   near(bounds.min.y, SKILLET.floorY);
-  near(bounds.max.y, SKILLET.floorY + 0.03204);
+  near(bounds.max.y, SKILLET.floorY + 0.0230688);
   assert.ok(bounds.max.y < SKILLET.lipY - 0.02);
   for (let j = 0; j < 12; j++) {
-    const x = Math.sin(j * Math.PI / 6) * 0.047, z = Math.cos(j * Math.PI / 6) * 0.047;
+    const x = Math.sin(j * Math.PI / 6) * 0.0348, z = Math.cos(j * Math.PI / 6) * 0.0348;
     const floor = height(pan, x, 0.12, z, -1);
     near(floor, SKILLET.floorY);
     near(height(meat, x, 0, z, 1), floor);
@@ -165,4 +165,40 @@ test('the loaded turner supports the actual underside in every approach', t => {
       }
     }
   }
+});
+
+test('the bakery bun sits inside the sloping plate before pickup and after closing', t => {
+  const kitchen = createCuisine(workbench(t));
+  const station = new Group(), parts = kitchen.burgerParts(station);
+  const plate = kitchen.wareModel('plate'), focus = new Vector3().copy(pass);
+  plate.scale.setScalar(0.9);
+  plate.position.copy(focus);
+  plate.updateMatrixWorld();
+  const { offset } = panPlacement({ x: 0, z: 0, rotation: 0 }, { x: 0, z: 1 });
+  const pose = { blade: new Vector3(), cover: new Vector3() };
+  const vertex = new Vector3();
+  for (const remaining of [2.35, 1.1, 0.39, 0.28, 0.2, 0]) {
+    plateBurger(parts, offset, focus, 0, remaining, pose);
+    station.updateMatrixWorld();
+    for (const mesh of [parts[0], parts[2]]) {
+      const p = mesh.geometry.attributes.position;
+      let least = Infinity;
+      for (let i = 0; i < p.count; i++) {
+        vertex.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
+        const ceramic = height(plate, vertex.x, focus.y + 0.3, vertex.z, -1);
+        assert.ok(Number.isFinite(ceramic), 'no overhang');
+        least = Math.min(least, vertex.y - ceramic);
+      }
+      assert.ok(least >= -0.0002, 'food penetrates ceramic by ' + -least);
+      if (mesh === parts[0] || remaining > 1) assert.ok(least < 0.00025, 'unsupported half ' + least);
+    }
+  }
+  const crown = parts[2].geometry.attributes.position;
+  // Exclude seeds and filling. Sample the baked rings of the crown.
+  let radius = 0;
+  for (let i = 0; i < crown.count; i++) {
+    if (crown.getY(i) < 0.078) continue;
+    radius = Math.max(radius, Math.hypot(crown.getX(i), crown.getZ(i)));
+  }
+  near(2 * radius * parts[2].scale.x, 0.127, 0.002);
 });

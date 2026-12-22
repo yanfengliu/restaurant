@@ -1,4 +1,5 @@
 import { Color, ShapeUtils, Vector2 } from 'three';
+import { bunWidth, sizeBurger } from './burgerSize.js';
 
 // Burger space, in millimetres. +Z points at the diner. Each jaw impression
 // is [centre x, deepest z, curvature]. A side bite also takes its outside
@@ -383,7 +384,7 @@ function describe(model, route, bites) {
     max[i % 3] = Math.max(max[i % 3], p[i]);
   }
   const center = { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 };
-  const aim = bites ? (route[bites]?.[0] ?? 0) * 0.00066 : 0, height = center.y + 0.021;
+  const aim = bites ? (route[bites]?.[0] ?? 0) * 0.00066 * bunWidth : 0, height = center.y + 0.013;
   let best = -Infinity, mouth;
   function consider(x, y, z) {
     const score = z - 0.43 * Math.abs(x - aim) - 0.45 * Math.abs(y - height);
@@ -395,10 +396,10 @@ function describe(model, route, bites) {
   // Prefer the leading lip on the side of the next bite. Include both
   // endpoints and edge crossings at the diner's usual contact height.
   for (let i = 0; i < p.length; i += 3) {
-    if (p[i + 1] >= center.y - 0.009 && p[i + 1] <= center.y + 0.025) consider(p[i], p[i + 1], p[i + 2]);
+    if (p[i + 1] >= center.y - 0.006 && p[i + 1] <= center.y + 0.016) consider(p[i], p[i + 1], p[i + 2]);
   }
   // Reuse the same horizontal slice for the six finger probes.
-  const gripY = center.y - 0.018, band = { positions: p, indices: [] };
+  const gripY = center.y - 0.011, band = { positions: p, indices: [] };
   for (let i = 0; i < indices.length; i += 3) {
     const y0 = p[indices[i] * 3 + 1], y1 = p[indices[i + 1] * 3 + 1], y2 = p[indices[i + 2] * 3 + 1];
     const low = Math.min(y0, y1, y2), high = Math.max(y0, y1, y2);
@@ -420,7 +421,7 @@ function describe(model, route, bites) {
   let grip, halfWidth;
   best = -Infinity;
   for (let step = 0; step <= 5; step++) {
-    const y = gripY, z = center.z - 0.008 * step;
+    const y = gripY, z = center.z - 0.006 * step;
     const [left, right] = span(band, y, z, 0);
     if (!Number.isFinite(left)) continue;
     const x = (right + left) / 2, width = (right - left) / 2;
@@ -493,6 +494,7 @@ export function burgerPortions(Sculpture, burger) {
       }
       yield* carve(model, ingredients, routes[total], done);
     } else burger(model, 3);
+    sizeBurger(model);
     model.positions = new Float32Array(model.positions);
     model.colors = new Float32Array(model.colors);
     yield;

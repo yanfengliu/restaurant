@@ -108,7 +108,7 @@ test('every bite leaves seven supported, closed layers, attached sesame and prog
         continue;
       }
       const { volume, parts, x, z } = inspect(mesh);
-      assert.ok(volume > 0 && volume < previous - 0.00015, 'meaningful reduction each bite');
+      assert.ok(volume > 0 && volume < previous - 0.0001, 'meaningful reduction each bite');
       previous = volume;
       assert.ok(parts.length >= 7 && parts.length < previousSeeds, 'no new loose pieces');
       previousSeeds = parts.length;

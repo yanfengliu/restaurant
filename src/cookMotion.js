@@ -1,4 +1,5 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
+import { pattyBottom } from './burgerSize.js';
 import { SKILLET, skilletGrip } from './skillet.js';
 import { bladeCentre, bladeSlope } from './turner.js';
 
@@ -45,7 +46,7 @@ export function liftBurger(pose, pan, patty, time, lift) {
   const gather = smooth(time, -0.62, -0.2);
   const slide = smooth(time, -0.006, 0.34);
   const pull = smooth(time, 1.11, 1.47);
-  const clear = smooth(time, 1.38, 1.68);
+  const clear = smooth(time, 1.36, 1.68);
   const reset = smooth(time, 1.57, 2.18);
   const tip = 0.61 * (1 - slide);
   // Come in across the near edge with the elbow open. Straightening the
@@ -62,14 +63,14 @@ export function liftBurger(pose, pan, patty, time, lift) {
   const settled = smooth(time, 1.433, 1.595);
   const liftOff = 0.0032 * (1 - lift) + 0.0215 * lift;
   const support = patty.position.clone();
-  support.y += 0.0398 + liftOff;
-  const lateral = -sign * 0.048 * smooth(time, 1.05, 1.284);
+  support.y += pattyBottom - 0.0016 + liftOff;
+  const lateral = -sign * 0.03 * smooth(time, 1.05, 1.284);
   support.add(new Vector3(lateral, 0.06 * Math.sin(tip) + (1 - lower) * 0.062 + 0.104 * clear,
-    -standOff - 0.169 * pull).applyAxisAngle(up, toward));
+    -standOff - 0.16 * pull).applyAxisAngle(up, toward));
   patty.position.y += liftOff * (slide - settled);
-  const tilt = Math.max(0, 0.06 * Math.sin(tip) + (0.085 - standOff) * Math.tan(tip)) / 0.151;
+  const tilt = Math.max(0, 0.06 * Math.sin(tip) + (0.071 - standOff) * Math.tan(tip)) / 0.099;
   if (tilt > 0) {
-    patty.position.y += 0.073 * Math.sin(tilt);
+    patty.position.y += 0.054 * Math.sin(tilt);
     patty.rotateOnWorldAxis(new Vector3(1, 0, 0).applyAxisAngle(up, toward), tilt);
   }
   if (reset) {

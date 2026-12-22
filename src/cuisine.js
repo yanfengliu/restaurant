@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sizeBurger } from './burgerSize.js';
 import { burgerPortions } from './burgerBites.js';
 import { addPatty, preparePatty, crustFinish } from './patty.js';
 export { searPatty, warmPatty } from './patty.js';
@@ -873,6 +874,7 @@ export function createCuisine({ addMesh, material }) {
     burger(heel, 3, filling, crown);
     crust ??= crustFinish(material, finish);
     return [heel, filling, crown].map(part => {
+      sizeBurger(part);
       const meat = part === filling;
       const mesh = addMesh(parent, part.geometry(), meat ? crust : finish);
       if (meat) preparePatty(mesh);
