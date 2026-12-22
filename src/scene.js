@@ -24,7 +24,7 @@ import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, separateWalkers, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
-import { WASH_SECONDS, fryerFront } from './engine.js';
+import { WASH_SECONDS, serviceFront } from './engine.js';
 import { createFryer, FRYER } from './fryer.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
 
@@ -385,9 +385,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       const table = tables.find(t => Math.abs(t.x - chair.x) + Math.abs(t.z - chair.z) === 1);
       if (table) settings.get(table.id).push(Math.atan2(chair.x - table.x, chair.z - table.z) - angle(table.rotation));
     }
-    for(const data of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
+    for(const item of [...(game?.objects||[])].sort((a,b)=>Boolean(a.parentId)-Boolean(b.parentId))) {
+      const facing = serviceFront(game, item)?.rotation ?? item.rotation;
+      const data = facing === item.rotation ? item : { ...item, rotation: facing };
       const connections=architectural(data.type)?wallConnections(data,data.x,data.z,data.rotation,new Set(),structure):[],height=surfaceHeight(data.x,data.z);
-      const facing = data.type === 'fryer' ? fryerFront(game, data)?.rotation ?? data.rotation : data.rotation;
       const island = (data.type === 'stove' || data.type === 'oven') && openRange(data, game.objects);
       ids.add(data.id); const signature = [data.type,data.x,data.z,facing,island,data.color,data.parentId,height,JSON.stringify(connections),JSON.stringify(surfaces.get(data.id)),settings.get(data.id)?.join('/')].join(':');
       let group=objects.get(data.id);
@@ -891,6 +892,16 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       scene.add(ghost);
     }
   }
+  function previewFacing(cell, wanted) {
+    const type = tool.itemType;
+    if ((type !== 'stove' && type !== 'fryer') || !Number.isInteger(cell.x) || !Number.isInteger(cell.z)) return wanted;
+    // Removing the old range and occupying the new tile can change which
+    // sides still connect to the entrance, even when the aisle looks open.
+    const candidate = { type, x: cell.x, z: cell.z, rotation: wanted };
+    const objects = game.objects.filter(o => o.id !== tool.id);
+    objects.push(candidate);
+    return serviceFront({ objects }, candidate)?.rotation ?? wanted;
+  }
   function updateHoverVisual() {
     needsRender = true;
     rebuildGhost();
@@ -903,7 +914,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const doorHost=tool?.type==='PLACE'&&tool.itemType==='door'&&['wall','window'].includes(host?.type);
         const supportHost=['cuttingboard','fryer'].includes(tool?.itemType)?(game?.objects||[]).find(o=>o.type==='counter'&&o.x===cell.x&&o.z===cell.z):null;
         const height=tool.type==='HIRE'?personHeight(cell,ghost):objectHeight(tool.itemType,cell.x,cell.z);
-        ghost.position.set(cell.x+0.5,height,cell.z+0.5);ghost.rotation.y=angle(doorHost?host.rotation:supportHost?supportHost.rotation:rotation);
+        ghost.position.set(cell.x+0.5,height,cell.z+0.5);ghost.rotation.y=angle(previewFacing(cell, doorHost?host.rotation:supportHost?supportHost.rotation:rotation));
         if(tool.type==='HIRE')updateCharacter(ghost,{snap:true,support:(x,z)=>surfaceHeight(x-0.5,z-0.5)});
         if(['painting','clock'].includes(tool.itemType)){
           positionWallArt(ghost,{type:tool.itemType,x:cell.x,z:cell.z,rotation});

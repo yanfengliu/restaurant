@@ -6,7 +6,7 @@ import { createFryer, FRYER } from '../src/fryer.js';
 import { basketPath, fallingPiece, fryStation } from '../src/fryMotion.js';
 import { workbench } from './fixtures/bench.js';
 import { potatoLunch } from './fixtures/fries.js';
-import { tick, fryerFront } from '../src/engine.js';
+import { tick, serviceFront } from '../src/engine.js';
 import { createHearth, createUtensils } from '../src/serviceProps.js';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
 import { sampleStride, sampleRoute, choreograph, servicePlan } from '../src/serviceMotion.js';
@@ -112,7 +112,7 @@ test('a cook keeps the grip through the pour and releases it smoothly on the rea
     const basket = createFryer(kit).basket(new THREE.Group());
     const data = game.objects.find(o => o.type === 'fryer');
     source.userData.data = data;
-    source.rotation.y = fryerFront(game, data).rotation * Math.PI / 180;
+    source.rotation.y = serviceFront(game, data).rotation * Math.PI / 180;
     source.position.set(data.x + 0.5, 0, data.z + 0.5);
     basket.name = 'fry-basket';
     source.add(basket);

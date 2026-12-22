@@ -224,6 +224,8 @@ function layout(game) {
 function reachable(game, actor, object) {
   if (!object) return false;
   const { region } = layout(game), origin = cell(actor);
+  const front = serviceFront(game, object);
+  if (front) return region[origin] === region[front.side];
   return region[origin] > 0 && neighbors[cell(object)].some((next) => region[next] === region[origin]);
 }
 
@@ -626,16 +628,17 @@ function routeTree(region, origin, delay) {
   return { costs, parent };
 }
 
-// A counter can face a wall. Set the portable fryer on the worktop with
-// the handle towards the first open aisle, preferring the counter front.
-// Staff and the displayed basket must agree on the service side.
-export function fryerFront(game, fryer) {
+// A range or its supporting cabinet can face a wall. Keep the requested
+// rotation in the save and point controls, cookware and the pass into the
+// first clear aisle. A closed storeroom must not beat the service floor.
+export function serviceFront(game, station) {
+  if (station.type !== 'stove' && station.type !== 'fryer') return;
   const { region } = layout(game);
-  const index = cell(fryer);
+  const index = cell(station);
   const publicSide = region[cell(ENTRY)];
   let fallback;
   for (const shift of [0, 90, 270, 180]) {
-    const rotation = ((fryer.rotation || 0) + shift) % 360;
+    const rotation = ((station.rotation || 0) + shift) % 360;
     const side = index + [GRID, 1, -GRID, -1][rotation / 90];
     if (!neighbors[index].includes(side) || region[side] <= 0) continue;
     if (region[side] === publicSide) return { rotation, side };
@@ -679,9 +682,8 @@ function routesFrom(game, actor) {
     const corners = collectionCorners(game, target, region[origin]);
     const seat = corners && finishedSeat(game, target, wareId);
     let best = null;
-    const handle = target.type === 'fryer' && fryerFront(game, target);
-    const sides = handle && region[handle.side] === region[origin]
-      ? [handle.side] : corners ?? neighbors[cell(target)];
+    const front = serviceFront(game, target);
+    const sides = front ? [front.side] : corners ?? neighbors[cell(target)];
     for (const side of sides) {
       if (region[side] < 0 || (freeOnly && reserved[side])) continue;
       // A seated diner can step off a solid chair into two separate rooms.
@@ -1115,6 +1117,12 @@ function updateStaff(game, seconds) {
       }
     }
     if (!arrived) continue;
+    // A restored shift can still have a route from before appliances
+    // reserved an aisle. Walk to the working face before resuming the job.
+    if (member.task === 'cooking' || member.task === 'pickup') {
+      const front = serviceFront(game, taskTarget(game, member));
+      if (front && front.side !== cell(member)) { replanStaff(game, member); continue; }
+    }
     member.timer += seconds;
     // Let hands reach the counter before transferring ownership. A paused or
     // reloaded game resumes the same beat using the existing task timer.

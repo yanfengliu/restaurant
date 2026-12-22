@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, deserialize, dispatch, fryerFront, serialize, tick } from '../src/engine.js';
+import { createGame, deserialize, dispatch, serviceFront, serialize, tick } from '../src/engine.js';
 import { potatoLunch } from './fixtures/fries.js';
 
 test('a free cabinet can point the handle into any of the four aisles', () => {
@@ -10,7 +10,7 @@ test('a free cabinet can point the handle into any of the four aisles', () => {
       const placed = dispatch(game, { type: 'PLACE', x: 11, z: 11, itemType, rotation });
       assert.ok(placed.ok, placed.message);
     }
-    assert.deepEqual(fryerFront(game, game.objects.at(-1)), { rotation, side: z * 24 + x });
+    assert.deepEqual(serviceFront(game, game.objects.at(-1)), { rotation, side: z * 24 + x });
   }
 });
 
@@ -21,7 +21,7 @@ test('cook and waiter use the handle side, including when a neighboring cabinet 
     const loaded = deserialize(serialize(game));
     const item = loaded.objects.find(o => o.type === 'fryer');
     assert.equal(item.rotation, rotation);
-    assert.equal(fryerFront(loaded, item).rotation, facing);
+    assert.equal(serviceFront(loaded, item).rotation, facing);
     assert.equal(loaded.orders[0].state, 'cooking');
     const cook = loaded.staff.find(person => person.task === 'cooking');
     assert.deepEqual([cook.x, cook.z], [x, z]);

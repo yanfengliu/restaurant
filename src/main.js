@@ -1,7 +1,7 @@
 import './style.css';
 import './hud.css';
 import { sign } from './hudArt.js';
-import { createGame, dispatch, tick, calendarInfo, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
+import { createGame, dispatch, tick, serviceFront, calendarInfo, getStats, getSupplies, getRecipeStatus, serialize, deserialize } from './engine.js';
 import { ITEMS, RECIPES, SCENARIOS, INGREDIENTS, TABLEWARE, TASK_GROUPS } from './catalog.js';
 import { createScene } from './scene.js';
 import PortraitWorker from './portraitWorker.js?worker&inline';
@@ -478,7 +478,13 @@ function renderToolBanner() {
   const name = ui.tool.type === 'HIRE' ? `Place ${ui.tool.candidate.name}` : ui.tool.type === 'REMOVE' ? 'Remove item' : ui.tool.type === 'FLOOR' ? `${ui.tool.style} floor` : `${moving ? 'Move ' : ''}${ITEMS[ui.tool.itemType]?.name || ui.tool.itemType}`;
   const drawing = ui.tool.type === 'FLOOR' || (ui.tool.type === 'PLACE' && ['wall', 'window'].includes(ui.tool.itemType));
   const supported = ['cuttingboard', 'fryer'].includes(ui.tool.itemType);
-  const hint = ui.tool.type === 'HIRE' ? `${money(ui.tool.candidate.monthlyWage)} / month · Click clear owned ground` : ui.tool.type === 'REMOVE' ? 'Click an item to remove · 60% refund' : drawing ? 'Drag a straight line or click a tile' : supported ? `Click an empty cabinet · Follows cabinet rotation${moving ? ' · Esc to cancel' : ''}` : moving ? 'Click a destination · R to rotate · Esc to cancel' : 'Click owned ground to place · R to rotate';
+  let hint = moving ? 'Click a destination · R to rotate · Esc to cancel' : 'Click owned ground to place · R to rotate';
+  if (ui.tool.type === 'HIRE') hint = `${money(ui.tool.candidate.monthlyWage)} / month · Click clear owned ground`;
+  else if (ui.tool.type === 'REMOVE') hint = 'Click an item to remove · 60% refund';
+  else if (drawing) hint = 'Drag a straight line or click a tile';
+  else if (ui.tool.itemType === 'stove') hint = 'R to rotate · Faces a clear aisle · Esc to cancel';
+  else if (ui.tool.itemType === 'fryer') hint = 'Click an empty cabinet · Handle faces a clear aisle';
+  else if (supported) hint = `Click an empty cabinet · Follows cabinet rotation${moving ? ' · Esc to cancel' : ''}`;
   banner.innerHTML = `${icon(moving ? 'move' : ui.tool.type === 'REMOVE' ? 'trash' : 'build')}<span><strong>${escapeHtml(name)}</strong><small>${hint}</small></span><button data-action="show-build" title="Open construction catalog">${icon('build')}<span>Catalog</span></button>${['PLACE', 'MOVE'].includes(ui.tool.type) && !supported ? `<button data-action="rotate-item" title="Rotate item (R)">${icon('rotate')}<span>${ui.rotation}°</span></button>` : ''}<button class="icon-button" data-action="cancel" title="Cancel (Esc)" aria-label="${moving ? 'Cancel move' : 'Cancel building'}">${icon('close')}</button>`;
 }
 
@@ -564,8 +570,10 @@ function renderInspector(supplies) {
   const storage = supplies.storage.find((entry) => entry.id === object.id);
   const stock = storage ? `<div class="storage-summary"><strong>Storage ${storage.used} / ${storage.capacity}</strong><span>${storage.reserved} reserved</span>${storage.contents.map((entry) => `<small>${escapeHtml(INGREDIENTS[entry.id]?.name || TABLEWARE[entry.id]?.name || entry.id)} × ${entry.quantity}</small>`).join('')}</div>` : '';
   const dishwasher = supplies.dishwashers?.find((entry) => entry.id === object.id);
+  const front = serviceFront(game, object);
+  const facing = front && front.rotation !== object.rotation ? ` · Working side ${front.rotation}°` : '';
   const appliance = dishwasher ? dishwasherSummary(dishwasher) + dishwasherShortage(supplies) : '';
-  paintWindow(inspector, `<div class="panel-heading"><span>${escapeHtml(item.name || object.type)}</span><button class="close-button" data-action="close-inspector" aria-label="Close item details">${icon('close')}</button></div><div class="inspector-preview">${itemArt(object.type, object.color)}</div><div class="inspector-content"><small>TILE ${object.x}, ${object.z} · ${object.rotation || 0}°</small><p>${escapeHtml(item.description || 'Keep a clear route to this item for your employees and guests.')}</p>${stock}${appliance}<button class="move-button" data-action="move-selected" aria-label="Move item">${icon('move')}Move</button><button class="danger-button" data-action="remove-selected">${icon('trash')}Remove · ${money(Math.round((object.purchaseCost ?? item.cost ?? 0) * .6))} refund</button></div>`);
+  paintWindow(inspector, `<div class="panel-heading"><span>${escapeHtml(item.name || object.type)}</span><button class="close-button" data-action="close-inspector" aria-label="Close item details">${icon('close')}</button></div><div class="inspector-preview">${itemArt(object.type, object.color)}</div><div class="inspector-content"><small>TILE ${object.x}, ${object.z} · ${object.rotation || 0}°${facing}</small><p>${escapeHtml(item.description || 'Keep a clear route to this item for your employees and guests.')}</p>${stock}${appliance}<button class="move-button" data-action="move-selected" aria-label="Move item">${icon('move')}Move</button><button class="danger-button" data-action="remove-selected">${icon('trash')}Remove · ${money(Math.round((object.purchaseCost ?? item.cost ?? 0) * .6))} refund</button></div>`);
 }
 
 function renderReputation(value) {
