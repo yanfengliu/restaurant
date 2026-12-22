@@ -3,6 +3,7 @@ import test from 'node:test';
 import { OrthographicCamera, PerspectiveCamera } from 'three';
 import { createCharacter, updateCharacter } from '../src/characters.js';
 import { portraits } from '../src/portraits.js';
+import { aimEyes } from '../src/gaze.js';
 import { surfaceData } from '../src/characterSurface.js';
 
 function studio(t) {
@@ -104,4 +105,28 @@ test('worker failure retains the compact animated mesh and teardown is repeatabl
   assert.equal(requests.length, 1);
   session.dispose();
   assert.equal(stops(), 1);
+});
+
+test('a paused close-up inherits the last look even if the detailed face was still loading', t => {
+  const { session, add, send } = studio(t);
+  const actor = add('Alex'), { mesh } = actor.userData;
+  const camera = lens();
+  session.frame(camera, 1080);
+  aimEyes(mesh, 0.25, -0.18, 0.52);
+  send(0);
+  session.frame(camera, 1080);
+  const high = mesh.geometry, points = high.attributes.position;
+  assert.equal(points.version, 1);
+  const first = points.array.slice();
+  session.frame(camera, 1080);
+  assert.equal(points.version, 1);
+  camera.position.z = 60;
+  camera.updateMatrixWorld();
+  session.frame(camera, 1080);
+  assert.notEqual(mesh.geometry, high);
+  aimEyes(mesh, -0.25, 0.12, 2);
+  session.frame(lens(), 1080);
+  assert.equal(mesh.geometry, high);
+  assert.equal(points.version, 2);
+  assert.ok(first.some((x, i) => Math.abs(points.array[i] - x) > 0.004));
 });

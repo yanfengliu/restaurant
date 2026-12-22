@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute, BufferGeometry, DynamicDrawUsage } from 'three';
 import { dressCharacter } from './wardrobe.js';
 import asset from './assets/character.json' with { type: 'json' };
 
@@ -48,6 +48,7 @@ export function surfaceData(data, staff, detail) {
     skinIndex: new Uint16Array(outfit.skinIndex),
     skinWeight: new Float32Array(outfit.skinWeight),
     finish: outfit.finish,
+    sight: new Float32Array(outfit.sight || 0),
     index: new Index(outfit.indices),
     blink: new Float32Array(outfit.blink),
     jaw: outfit.jaw,
@@ -65,6 +66,11 @@ export function surfaceGeometry(data) {
   }
   geometry.setAttribute('skinIndex', new BufferAttribute(data.skinIndex, 4));
   geometry.setAttribute('skinWeight', new BufferAttribute(data.skinWeight, 4));
+  if (data.sight?.length) {
+    geometry.userData.sight = data.sight;
+    geometry.attributes.position.setUsage(DynamicDrawUsage);
+    geometry.attributes.normal.setUsage(DynamicDrawUsage);
+  }
   geometry.setIndex(new BufferAttribute(data.index, 1));
   geometry.morphTargetsRelative = true;
   geometry.morphAttributes.position = [data.blink, data.jaw, data.left, data.right, data.leftArc, data.rightArc]

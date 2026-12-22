@@ -415,6 +415,13 @@ function tailor(template, style, detail) {
     }
   }
 
+  // Record the two short ranges that travel across the portrait corneas.
+  function sight(x, width, y, slope, draw) {
+    const start = positions.length;
+    draw();
+    (mesh.sight ??= []).push(start, positions.length, x, width, y, slope);
+  }
+
   // Capture both closing poses while each finger ring still has a clear
   // identity. Fingers can overlap in the bind pose near the thumb joint.
   function grip(joint, draw) {
@@ -478,7 +485,7 @@ function tailor(template, style, detail) {
     mesh.finish = finishData.slice(0, positions.length);
     return mesh;
   }
-  return { surface, oval, strand, grip, eye, roughness, finish, setScalp };
+  return { surface, oval, strand, grip, eye, sight, roughness, finish, setScalp };
 }
 
 const gaussian = (x, y = 0) => Math.exp(-x * x - y * y);
@@ -943,40 +950,44 @@ function eyelids({ skin, expression, mature }, { eyes, width, gentle, brow }) {
     return [base[0], base[1] + amount * (y - base[1]), base[2] + amount * (z - base[2]),
       tint(base[3], tone, amount), 'head', blink, undefined, 0, 0.52];
   }
-  return { low, top, depth, duct, lid };
+  return { low, top, depth, duct, lid, slope };
 }
 
-function portraitEye({ surface, strand }, look, face, s, browRow, { low, top, depth, duct }) {
+function portraitEye({ surface, strand, sight }, look, face, s, browRow, { low, top, depth, duct, slope }) {
   const { skin, iris, beard, expression } = look;
   const { eyes, spacing, width, gentle, brow } = face;
   const x = d => s * (spacing + width * d);
-  const sclera = new Color('#efeae0');
+  const sclera = new Color('#e3ded4');
   const recess = [0, -1.52];
   surface(7, 18, (i, u) => {
     const d = s * (2 * u - 1), y = low(d) + (top(d) - low(d)) * i / 6;
-    const tone = tint(sclera, duct, (d < 0 ? 0.85 : 0.57) * d ** 4);
-    const c = shade(tone, [0.74, 0.88, 0.97, 0.98, 0.92, 0.78, 0.57][i]);
+    const tone = tint(sclera, duct, (d < 0 ? 0.91 : 0.64) * Math.abs(d) ** 2.75);
+    const c = shade(tone, [0.68, 0.85, 0.97, 0.96, 0.86, 0.67, 0.41][i]);
     return [x(d), y, depth(d, y), c, 'head', recess, undefined, 0, 0.28];
   }, false);
-  const radius = [1, 0.94, 0.85, 0.71, 0.57, 0.49, 0];
-  surface(radius.length, 22, (i, u) => {
-    const r = radius[i], a = tau * u;
-    if (!r && u) return null;
-    const d = (s * 6.23 * r * cos(a) - 0.71) / width;
-    const y = eyes + 0.53 + 6.23 * r * sin(a);
-    const light = [0.21, 0.38, 0.98, 1.17, 0.89][i] * (1 - 0.48 * sin(a) + 0.16 * cos(10 * a));
-    const tone = i > 4 ? shade(ink, 0.28) : shade(iris, light);
-    return [x(d), y, depth(d, y) + 0.28 + 0.49 * (1 - r * r), tone, 'head', recess, undefined, 0, 0.22];
-  });
-  for (const [dx, dy, r] of [[-2.18, 2.17, 1.44], [2.58, -1.59, 0.58]]) {
-    surface(3, 8, (i, u) => {
-      if (i === 2 && u) return null;
-      const a = tau * u, t = [1, 0.63, 0][i];
-      const d = (s * (dx + r * t * cos(a)) - 0.71) / width;
-      const y = eyes + dy + r * t * sin(a);
-      return [x(d), y, depth(d, y) + 0.97 - 0.15 * t, shade(linen, i ? 1.25 : 0.55), 'head', recess, undefined, 0, 0.17];
+  sight(s * spacing, s * width, eyes, s * slope, () => {
+    const radius = [1, 0.938, 0.86, 0.69, 0.53, 0.425, 0];
+    const inner = tint(iris, new Color('#90612f'), 0.36);
+    surface(radius.length, 22, (i, u) => {
+      const r = radius[i], a = tau * u;
+      if (!r && u) return null;
+      const d = (s * 6.23 * r * cos(a) - 0.71) / width;
+      const y = eyes + 0.53 + 6.23 * r * sin(a);
+      const fibers = 0.16 * cos(9 * a + expression) + 0.12 * sin(6 * a + i * 0.52);
+      const light = [0.13, 0.34, 0.9, 1.21, 0.91][i] * (1 - 0.43 * sin(a) + fibers);
+      const tone = i > 4 ? shade(ink, 0.39) : shade(i === 4 ? inner : iris, light);
+      return [x(d), y, depth(d, y) + 0.28 + 0.49 * (1 - r * r), tone, 'head', recess, undefined, 0, 0.22];
     });
-  }
+    for (const [dx, dy, r] of [[-1.81, 1.96, 1.14], [2.34, -1.4, 0.47]]) {
+      surface(3, 8, (i, u) => {
+        if (i === 2 && u) return null;
+        const a = tau * u, t = [1, 0.57, 0][i];
+        const d = (s * (dx + r * t * cos(a)) - 0.71) / width;
+        const y = eyes + dy + r * t * (0.83 * sin(a) + 0.22 * cos(a));
+        return [x(d), y, depth(d, y) + 0.97 - 0.15 * t, shade(linen, i ? 1.3 : 0.42), 'head', recess, undefined, 0, 0.17];
+      });
+    }
+  });
 
   const lift = [1.64, s * 1.78, 0.63, 1.34][expression];
   const thick = beard ? 1.23 : expression === 1 ? 0.32 : -0.09;

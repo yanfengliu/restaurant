@@ -1,4 +1,5 @@
 import { surfaceGeometry } from './characterSurface.js';
+import { refreshEyes } from './gaze.js';
 
 // A portrait changes only the surface on the existing skinned draw.
 // Key by live model, not save id. A late reply must never paint a new
@@ -66,7 +67,11 @@ export function portraits(createWorker, invalidate) {
       slot.close = group.visible && d > 0 && factor > d * (slot.close ? 46 : 58) &&
         Math.abs(x * m[0] + y * m[4] + z * m[8] + m[12]) < d / p[0] + 0.38 &&
         Math.abs(x * m[1] + y * m[5] + z * m[9] + m[13]) < d / p[5] + 0.43;
+      const previous = mesh.geometry;
       mesh.geometry = slot.close && slot.high ? slot.high : slot.low;
+      // A delayed portrait may arrive while the camera is paused. The pose
+      // will not run again until the next tick, so copy its fixation here.
+      if (mesh.geometry === slot.high && previous !== slot.high) refreshEyes(mesh);
     }
   }
 
