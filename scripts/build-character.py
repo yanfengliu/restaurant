@@ -123,18 +123,21 @@ angles=[-math.pi/2+i*math.tau/count for i in range(count)]
 if count>=16:
     angles[1]=-math.pi/2+0.18
     angles[-1]=-math.pi/2+math.tau-0.18
-profiles=[(1.455,0.050,-0.043,0.053),(1.475,0.049,-0.044,0.055),(1.492,0.063,-0.095,0.062),(1.520,0.078,-0.098,0.079),(1.544,0.085,-0.101,0.095),(1.575,0.090,-0.098,0.105),(1.610,0.089,-0.100,0.110),(1.630,0.088,-0.103,0.110),(1.660,0.084,-0.099,0.106),(1.690,0.072,-0.083,0.092),(1.715,0.042,-0.045,0.058)]
+# This is the continuous skinned support for the expressive outer face in
+# src/wardrobe.js. Taper below the cheek so the corners of the jaw and
+# mouth can move independently, including on the narrower profiles.
+profiles=[
+    (1.455,0.044,-0.036,0.046), (1.475,0.041,-0.034,0.049),
+    (1.492,0.042,-0.049,0.050), (1.520,0.052,-0.078,0.056),
+    (1.544,0.061,-0.082,0.071), (1.575,0.068,-0.084,0.082),
+    (1.610,0.070,-0.084,0.091), (1.630,0.070,-0.086,0.092),
+    (1.660,0.065,-0.081,0.088), (1.690,0.052,-0.065,0.074),
+    (1.715,0.027,-0.030,0.037)]
 def head_point(profile,i):
     z,radius,front,back=profile
     theta=angles[i]
-    x=radius*math.cos(theta)
     sine=math.sin(theta)
-    y=(front*(-sine) if sine<0 else back*sine)
-    if sine < -0.72 and z<=1.660:
-        y=front*(0.9+0.1*(-sine))
-    if i==0 and abs(z-1.575)<0.001:y=-0.128
-    if i==0 and abs(z-1.610)<0.001:y=-0.111
-    return (x,y,z)
+    return (radius*math.cos(theta),front*(-sine) if sine<0 else back*sine,z)
 for i,vertex in enumerate(rim):vertex.co=head_point(profiles[0],i)
 for profile in profiles[1:]:
     next_rim=[topology.verts.new(head_point(profile,i)) for i in range(count)]
@@ -142,7 +145,7 @@ for profile in profiles[1:]:
         j=(i+1)%count
         topology.faces.new((rim[i],rim[j],next_rim[j],next_rim[i]))
     rim=next_rim
-pole=topology.verts.new((0,0.009,1.728))
+pole=topology.verts.new((0,0.009,1.722))
 for i in range(count):topology.faces.new((rim[i],rim[(i+1)%count],pole))
 bmesh.ops.recalc_face_normals(topology,faces=list(topology.faces))
 topology.to_mesh(body.data)
@@ -246,35 +249,8 @@ modifier.object = rig
 modifier.use_deform_preserve_volume = False
 body.parent = rig
 
-def accessory(name, location, scale, mat):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=10, ring_count=6, location=location)
-    ob = bpy.context.object
-    ob.name = name
-    ob.scale = scale
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    ob.data.materials.append(mat)
-    for poly in ob.data.polygons:
-        poly.use_smooth = True
-    group = ob.vertex_groups.new(name='head')
-    group.add(list(range(len(ob.data.vertices))),1,'REPLACE')
-    mod = ob.modifiers.new('LinearSkinning','ARMATURE')
-    mod.object = rig
-    ob.parent = rig
-    return ob
-
-accessories=[]
-from mathutils.bvhtree import BVHTree
-face_bmesh=bmesh.new()
-face_bmesh.from_mesh(body.data)
-face_tree=BVHTree.FromBMesh(face_bmesh)
-def face_y(x,z):
-    hit=face_tree.ray_cast(Vector((x,-1,z)),Vector((0,1,0)))
-    return hit[0].y if hit[0] else -0.10
-for x in [-0.034,0.034]:
-    accessories.append(accessory('Eye', (x,face_y(x,1.610)-0.004,1.610), (0.0065,0.005,0.008), mats[5]))
-for sign in [-1,1]:
-    accessories.append(accessory('Ear',(sign*0.091,0.014,1.590),(0.012,0.020,0.027),mats[2]))
-face_bmesh.free()
+# Eyes, lids and ears share the runtime hairstyle, skin tone and face
+# weights. Avoid hidden spheres intersecting the animated eyelids.
 EVIDENCE_PROPS=[]
 POSE_FIXTURES={}
 LANDMARKS={}
@@ -403,23 +379,6 @@ def export():
         bones.append({'name':name,'parent':names.index(parent) if parent else -1,'local':flatten(local),'inverse':flatten(rest.inverted())})
     result={'format':1,'up':'Y','front':'Z','positions':[n for v in body.data.vertices for n in vec(v.co)],'normals':[n for v in body.data.vertices for n in vec(v.normal)],'indices':indices,'materialSlots':material_slots,'skinIndex':skin_indices,'skinWeight':skin_weights,'bones':bones,'materials':[{'name':m.name,'color':[round(c,5) for c in m.diffuse_color[:3]]} for m in mats]}
     result['parts']=[]
-    for ob in accessories:
-        ob.data.calc_loop_triangles()
-        part={'name':ob.name,'positions':[n for v in ob.data.vertices for n in vec(ob.matrix_world@v.co)],'normals':[n for v in ob.data.vertices for n in vec(ob.matrix_world.to_3x3()@v.normal)],'indices':[i for t in ob.data.loop_triangles for i in t.vertices],'material':mats.index(ob.data.materials[0]),'bone':names.index('head')}
-        result['parts'].append(part)
-    # UV-sphere loop triangle iteration varies between identical Blender runs.
-    # Pin only the authored accessory face ordering; reject any topology change.
-    accessory_order = [[4,3,9,51,2,7,51,7,8,50,1,5,50,5,6,3,51,8,3,8,9,2,50,6,2,6,7,1,0,5,6,5,10,6,10,11,9,8,13,9,13,14,7,6,11,7,11,12,5,0,10,4,9,14,8,7,12,8,12,13,14,13,18,14,18,19,12,11,16,12,16,17,10,0,15,4,14,19,13,12,17,13,17,18,11,10,15,11,15,16,19,18,23,19,23,24,17,16,21,17,21,22,15,0,20,4,19,24,18,17,22,18,22,23,16,15,20,16,20,21,24,23,28,24,28,29,22,21,26,22,26,27,20,0,25,4,24,29,23,22,27,23,27,28,21,20,25,21,25,26,29,28,33,29,33,34,27,26,31,27,31,32,25,0,30,4,29,34,28,27,32,28,32,33,26,25,30,26,30,31,32,31,36,32,36,37,30,0,35,4,34,39,33,32,37,33,37,38,31,30,35,31,35,36,34,33,38,34,38,39,35,0,40,4,39,44,38,37,42,38,42,43,36,35,40,36,40,41,39,38,43,39,43,44,37,36,41,37,41,42,4,44,49,43,42,47,43,47,48,41,40,45,41,45,46,44,43,48,44,48,49,42,41,46,42,46,47,40,0,45,4,49,3,48,47,2,48,2,51,46,45,1,46,1,50,49,48,51,49,51,3,47,46,50,47,50,2,45,0,1],[3,51,8,3,8,9,2,50,6,2,6,7,1,0,5,4,3,9,51,2,7,51,7,8,50,1,5,50,5,6,7,6,11,7,11,12,5,0,10,4,9,14,8,7,12,8,12,13,6,5,10,6,10,11,9,8,13,9,13,14,10,0,15,4,14,19,13,12,17,13,17,18,11,10,15,11,15,16,14,13,18,14,18,19,12,11,16,12,16,17,4,19,24,18,17,22,18,22,23,16,15,20,16,20,21,19,18,23,19,23,24,17,16,21,17,21,22,15,0,20,4,24,29,23,22,27,23,27,28,21,20,25,21,25,26,24,23,28,24,28,29,22,21,26,22,26,27,20,0,25,4,29,34,28,27,32,28,32,33,26,25,30,26,30,31,29,28,33,29,33,34,27,26,31,27,31,32,25,0,30,33,32,37,33,37,38,31,30,35,31,35,36,34,33,38,34,38,39,32,31,36,32,36,37,30,0,35,4,34,39,36,35,40,36,40,41,39,38,43,39,43,44,37,36,41,37,41,42,35,0,40,4,39,44,38,37,42,38,42,43,44,43,48,44,48,49,42,41,46,42,46,47,40,0,45,4,44,49,43,42,47,43,47,48,41,40,45,41,45,46,49,48,51,49,51,3,47,46,50,47,50,2,45,0,1,4,49,3,48,47,2,48,2,51,46,45,1,46,1,50],[2,50,6,2,6,7,1,0,5,4,3,9,51,2,7,51,7,8,50,1,5,50,5,6,3,51,8,3,8,9,4,9,14,8,7,12,8,12,13,6,5,10,6,10,11,9,8,13,9,13,14,7,6,11,7,11,12,5,0,10,4,14,19,13,12,17,13,17,18,11,10,15,11,15,16,14,13,18,14,18,19,12,11,16,12,16,17,10,0,15,18,17,22,18,22,23,16,15,20,16,20,21,19,18,23,19,23,24,17,16,21,17,21,22,15,0,20,4,19,24,21,20,25,21,25,26,24,23,28,24,28,29,22,21,26,22,26,27,20,0,25,4,24,29,23,22,27,23,27,28,29,28,33,29,33,34,27,26,31,27,31,32,25,0,30,4,29,34,28,27,32,28,32,33,26,25,30,26,30,31,34,33,38,34,38,39,32,31,36,32,36,37,30,0,35,4,34,39,33,32,37,33,37,38,31,30,35,31,35,36,39,38,43,39,43,44,37,36,41,37,41,42,35,0,40,4,39,44,38,37,42,38,42,43,36,35,40,36,40,41,44,43,48,44,48,49,42,41,46,42,46,47,40,0,45,4,44,49,43,42,47,43,47,48,41,40,45,41,45,46,47,46,50,47,50,2,45,0,1,4,49,3,48,47,2,48,2,51,46,45,1,46,1,50,49,48,51,49,51,3],[51,2,7,51,7,8,50,1,5,50,5,6,3,51,8,3,8,9,2,50,6,2,6,7,1,0,5,4,3,9,9,8,13,9,13,14,7,6,11,7,11,12,5,0,10,4,9,14,8,7,12,8,12,13,6,5,10,6,10,11,14,13,18,14,18,19,12,11,16,12,16,17,10,0,15,4,14,19,13,12,17,13,17,18,11,10,15,11,15,16,19,18,23,19,23,24,17,16,21,17,21,22,15,0,20,4,19,24,18,17,22,18,22,23,16,15,20,16,20,21,22,21,26,22,26,27,20,0,25,4,24,29,23,22,27,23,27,28,21,20,25,21,25,26,24,23,28,24,28,29,25,0,30,4,29,34,28,27,32,28,32,33,26,25,30,26,30,31,29,28,33,29,33,34,27,26,31,27,31,32,4,34,39,33,32,37,33,37,38,31,30,35,31,35,36,34,33,38,34,38,39,32,31,36,32,36,37,30,0,35,4,39,44,38,37,42,38,42,43,36,35,40,36,40,41,39,38,43,39,43,44,37,36,41,37,41,42,35,0,40,4,44,49,43,42,47,43,47,48,41,40,45,41,45,46,44,43,48,44,48,49,42,41,46,42,46,47,40,0,45,48,47,2,48,2,51,46,45,1,46,1,50,49,48,51,49,51,3,47,46,50,47,50,2,45,0,1,4,49,3]]
-    def triangle_set(indices):
-        result=[]
-        for i in range(0,len(indices),3):
-            face=indices[i:i+3]
-            start=face.index(min(face))
-            result.append(tuple(face[start:]+face[:start]))
-        return sorted(result)
-    for part,fixed_indices in zip(result['parts'],accessory_order):
-        assert triangle_set(part['indices']) == triangle_set(fixed_indices), 'Accessory topology changed'
-        part['indices'] = fixed_indices
     (OUT/'character.json').write_text(json.dumps(result,separators=(',',':')),encoding='utf8')
     report={'bodyVertices':len(body.data.vertices),'bodyTriangles':len(indices)//3,'bones':len(bones),'exportBytes':(OUT/'character.json').stat().st_size,'linearSkinning':not modifier.use_deform_preserve_volume}
     # Connectivity/weight facts are measurements, not a visual-quality verdict.
@@ -448,7 +407,7 @@ def export():
     report['accessoryTriangles']=sum(len(part['indices'])//3 for part in result['parts'])
     converted=[vec(v.co) for v in body.data.vertices]
     report['bodyBounds']={'min':[min(v[i] for v in converted) for i in range(3)],'max':[max(v[i] for v in converted) for i in range(3)]}
-    target_points={'leftShoulder':(-0.225,-0.05,1.325),'rightShoulder':(0.225,-0.05,1.325),'leftElbow':(-0.305,-0.05,1.07),'rightElbow':(0.305,-0.05,1.07),'leftHip':(-0.095,-0.07,0.86),'rightHip':(0.095,-0.07,0.86),'leftKnee':(-0.109,-0.05,0.47),'rightKnee':(0.109,-0.05,0.47),'leftPalm':(-0.35,-0.04,0.777),'rightPalm':(0.35,-0.04,0.777),'chin':(0,-0.095,1.492),'nose':(0,-0.128,1.575)}
+    target_points={'leftShoulder':(-0.225,-0.05,1.325),'rightShoulder':(0.225,-0.05,1.325),'leftElbow':(-0.305,-0.05,1.07),'rightElbow':(0.305,-0.05,1.07),'leftHip':(-0.095,-0.07,0.86),'rightHip':(0.095,-0.07,0.86),'leftKnee':(-0.109,-0.05,0.47),'rightKnee':(0.109,-0.05,0.47),'leftPalm':(-0.35,-0.04,0.777),'rightPalm':(0.35,-0.04,0.777),'chin':(0,-0.049,1.492),'nose':(0,-0.084,1.575)}
     LANDMARKS.update({label:min(body.data.vertices,key=lambda v:(v.co-Vector(co)).length_squared).index for label,co in target_points.items()})
     (OUT/'report.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     print('PROTOTYPE_REPORT',json.dumps(report),flush=True)
