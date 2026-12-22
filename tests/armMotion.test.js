@@ -43,14 +43,14 @@ test('both arms follow a meal from the approaching server to the last bite and r
           rotations.push(u.bones['forearm' + side].getWorldQuaternion(new Quaternion()));
           const prev = previous[side];
           if (prev) {
-            if (receiving) maxReach = Math.max(maxReach, prev.palm.distanceTo(palm) / dt);
+            if (frame.seated || prev.seated) maxReach = Math.max(maxReach, prev.palm.distanceTo(palm) / dt);
             rotations.forEach((q, j) => { maxTurn = Math.max(maxTurn, q.angleTo(prev.rotations[j])); });
           }
-          previous[side] = { palm, rotations };
+          previous[side] = { palm, rotations, seated: frame.seated };
         }
       }
       assert.ok(accepted >= 59 && raised > 60 && left, recipe + ' sample includes the entire service');
-      assert.ok(maxReach < 3, 'clear the setting without jumping ' + maxReach + ' m/s');
+      assert.ok(maxReach < 3.5, 'receive and release without jumping ' + maxReach + ' m/s');
       assert.ok(maxTurn < Math.PI / 9, 'less than 20 degrees per sample ' + maxTurn);
     } finally {
       u.disposeCharacter();

@@ -373,12 +373,17 @@ function serviceArms(group, heading, forward, distance, service) {
       const restTime = Math.sin(2.3 * clock + u.seed);
       palmLeft.set(-0.19 - 0.016 * restTime, 0.894, edge + 0.018);
       palmRight.set(0.20, 0.89 + 0.007 * (1 + wave), edge + 0.018 * restTime);
+      if (action === 'sandwich' && service.meal) {
+        // Widen the resting hands during the approach, before the first
+        // grip can engage. Gather them again over the last empty plate.
+        const ready = smooth(progress, 0, 0.33) * smooth(service.meal.duration - progress, 0.015, 0.302);
+        palmLeft.lerp(new THREE.Vector3(-0.217 - 0.01 * restTime, 0.9, edge - 0.016), ready);
+        palmRight.lerp(new THREE.Vector3(0.217, 0.9, edge - 0.011 + 0.01 * restTime), ready);
+      }
       if (active === 'sandwich' && service.meal) {
         const mouth = group.worldToLocal(mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld));
         const hold = holdSandwich(service.meal, progress, distance, mouth, weight);
         m.hold = hold;
-        palmLeft.set(-0.217 - 0.01 * restTime, 0.9, edge - 0.016);
-        palmRight.set(0.217, 0.9, edge - 0.011 + 0.01 * restTime);
         palmLeft.lerp(hold.left.palm.clone().applyQuaternion(hold.tilt).add(hold.anchor), hold.grip);
         palmRight.lerp(hold.right.palm.clone().applyQuaternion(hold.tilt).add(hold.anchor), hold.grip);
         const clearance = Math.sin(Math.PI * hold.grip) * 0.052;
