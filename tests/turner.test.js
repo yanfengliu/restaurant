@@ -4,11 +4,14 @@ import * as THREE from 'three';
 import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
 import { createCuisine } from '../src/cuisine.js';
 import { createGame, tick } from '../src/engine.js';
-import { hotRing } from '../src/kitchen.js';
+import { hotRing, panPlacement } from '../src/kitchen.js';
+import { workPan, setTurner } from '../src/cookMotion.js';
+import { SKILLET, skillet } from '../src/skillet.js';
 import { choreograph, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { createHearth, createUtensils } from '../src/serviceProps.js';
 import { graspHandle, turner } from '../src/turner.js';
 import { workbench } from './fixtures/bench.js';
+import { digits } from './fixtures/hand.js';
 
 test('the blade has a thin flat section, five open slots and a tang outside the food', t => {
   const tool = new THREE.Group();
@@ -28,6 +31,62 @@ test('the blade has a thin flat section, five open slots and a tang outside the 
   for (const part of tool.children) if (part !== blade) {
     const bounds = new THREE.Box3().setFromObject(part, true);
     assert.ok(origin.z - bounds.max.z > 0.09, 'rise behind the meat');
+  }
+});
+
+test('thumb and three fingertip pads meet both wooden grips on either side of the stove', t => {
+  const kit = workbench(t), tool = new THREE.Group();
+  turner(tool, kit);
+  function surface(mesh, pivot) {
+    mesh.updateMatrix();
+    const { index, attributes: { position } } = mesh.geometry;
+    const point = i => new THREE.Vector3().fromBufferAttribute(position, index ? index.getX(i) : i)
+      .applyMatrix4(mesh.matrix).sub(pivot);
+    const faces = [];
+    for (let j = 0; j < (index || position).count; j += 3) {
+      faces.push(new THREE.Triangle(point(j), point(j + 1), point(j + 2)));
+    }
+    return faces;
+  }
+  const wood = {
+    pan: surface(skillet(kit).grip.children[1], SKILLET.grip),
+    tool: surface(tool.children[0], new THREE.Vector3()),
+  };
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  for (const detail of [false, true]) {
+    const actor = createCharacter({ name: 'Alex', role: 'chef' }, true, detail);
+    const { mesh, disposeCharacter } = actor.userData;
+    t.after(disposeCharacter);
+    const { index, attributes: { position, skinIndex } } = mesh.geometry;
+    for (const [x, z] of [[0, 1], [1, 0]]) {
+      const { offset, yaw, flip } = panPlacement({ x: 0, z: 0 }, { x, z });
+      const pose = { blade: new THREE.Vector3(), cover: new THREE.Vector3() };
+      workPan(pose, offset, yaw, flip, 3.25, 0.018);
+      setTurner(pose);
+      actor.position.set(x, 0, z);
+      actor.rotation.y = yaw + Math.PI;
+      actor.updateMatrixWorld(true);
+      updateCharacter(actor, { snap: true, service: { clock: 3.25, action: 'cook', flip, plating: pose } });
+      for (const kind of ['pan', 'tool']) {
+        const origin = kind === 'pan' ? pose.grip : pose.tool;
+        const rotation = kind === 'pan' ? pose.gripRotation : pose.rotation;
+        const { side } = graspHandle(kind, flip, origin, rotation);
+        const local = new THREE.Matrix4().makeRotationFromQuaternion(rotation).setPosition(origin)
+          .invert().multiply(mesh.matrixWorld);
+        const { chains } = digits({ position: position.array, skinIndex: skinIndex.array, index: index.array }, side);
+        let contacts = 0;
+        for (const rows of chains) {
+          let gap = Infinity;
+          for (const row of rows.slice(-2)) for (const j of row) {
+            mesh.getVertexPosition(j, p).applyMatrix4(local);
+            for (const face of wood[kind]) gap = Math.min(gap, face.closestPointToPoint(p, q).distanceTo(p));
+          }
+          if (rows.length === 5) assert.ok(gap < 0.0005, kind + ' thumb gap ' + gap);
+          if (gap < 0.0005) contacts++;
+        }
+        assert.ok(contacts >= 4, kind + ' pads in contact ' + contacts);
+      }
+    }
   }
 });
 

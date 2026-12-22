@@ -401,15 +401,19 @@ function tailor(template, style, detail) {
     }
   }
 
-  // Capture the closed position while each finger ring still has a clear
+  // Capture both closing poses while each finger ring still has a clear
   // identity. Fingers can overlap in the bind pose near the thumb joint.
   function grip(joint, draw) {
-    const first = positions.length, offsets = [];
-    draw(([x, y, z], [a, b, c], color) => {
-      offsets.push((a - x) / 1000, (b - y) / 1000, (c - z) / 1000);
-      return [x, y, z, color, joint];
+    const first = positions.length, offsets = [], arc = [];
+    draw((open, midway, closed, color) => {
+      // Save just the extra bend needed beyond a straight interpolation.
+      for (let i = 0; i < 3; i++) {
+        offsets.push((closed[i] - open[i]) / 1000);
+        arc.push((midway[i] - (open[i] + closed[i]) / 2) / 1000);
+      }
+      return [...open, color, joint];
     });
-    mesh[joint] = { first, offsets };
+    mesh[joint] = { first, offsets, arc };
   }
 
   function finish() {
@@ -1489,17 +1493,34 @@ function guestOutfit({ surface, oval, strand }, { shirt, cut, formal }, fit) {
 }
 
 function fingertips({ surface, grip }, { skin }) {
-  // Both poses use the same six corners per section. Carry the pad and
+  // All three poses use the same six corners per section. Carry the pad and
   // nail around each bend while keeping the roots inside the serving palm.
   const warm = tint(skin, new Color('#df7560'), 0.22);
   const nails = tint(skin, linen, 0.07);
-  // From index to little finger, in millimetres. Each row gives the open
-  // spread, depth, width and heights, then the closed X and Y/Z path.
+  // Index to little finger, measured from tip to knuckle in millimetres.
+  // Halfway around a handle the outer fingers curl ahead of the index.
+  // The open profile and both bent paths share the same root in the palm.
   const digits = [
-    [32, 41, 10, [657, 661, 672, 690, 716, 744], 377.5, [[738, 89], [733, 85], [723, 76], [704, 61], [715, 41]]],
-    [10, 37, 10, [649, 653, 664, 682, 716, 744], 359, [[740, 89], [735, 85], [724, 76], [702, 62], [714, 40]]],
-    [-12, 33, 9.3, [658, 662, 673, 691, 716, 744], 339, [[732, 85], [727, 81], [717, 73], [704, 59], [715, 36]]],
-    [-31, 29, 8.5, [674, 678, 689, 701, 722, 744], 319, [[719, 72], [715, 69], [706, 61], [704, 47], [718, 31]]],
+    {
+      spread: 32, depth: 41, width: 10, heights: [657, 661, 672, 690, 716, 744],
+      halfway: [[381.8, 680.2, 87], [381.8, 680.4, 80.3], [381.8, 683.4, 66.6], [379.9, 690.5, 46.3], [379, 713.7, 35.9]],
+      center: 377.5, curl: [[738, 89], [733, 85], [723, 76], [704, 61], [715, 41]],
+    },
+    {
+      spread: 10, depth: 37, width: 10, heights: [649, 653, 664, 682, 716, 744],
+      halfway: [[361.5, 696.9, 89.1], [361.5, 694.8, 82.6], [361.4, 691.8, 68.2], [360.3, 689.8, 45], [359.1, 714.7, 30.1]],
+      center: 359, curl: [[740, 89], [735, 85], [724, 76], [702, 62], [714, 40]],
+    },
+    {
+      spread: -12, depth: 33, width: 9.3, heights: [658, 662, 673, 691, 716, 744],
+      halfway: [[342.5, 714.5, 85.1], [342.5, 711.2, 78.1], [342.3, 703.4, 61], [340.8, 702.1, 38.2], [339.1, 717.6, 25.5]],
+      center: 341.4, curl: [[746.1, 71.7], [740.2, 69.2], [723.2, 65.1], [705.8, 56.2], [715.6, 36.1]],
+    },
+    {
+      spread: -31, depth: 29, width: 8.5, heights: [674, 678, 689, 701, 722, 744],
+      halfway: [[324.4, 716.1, 77.1], [324.4, 713.9, 70.6], [324.1, 708.7, 54.5], [322.1, 708.4, 38], [321.8, 723.2, 24.1]],
+      center: 323, curl: [[729.2, 66.4], [724, 64.4], [712.2, 59], [704.6, 47.5], [718.5, 32.1]],
+    },
   ];
   const profile = [[1.065, 18, 0], [1.065, 12, 0.79], [1.065, 2, 0.92], [1.01, -6, 0.99], [0.90, -7, 1.01], [0.75, -5, 0.83]];
 
@@ -1527,26 +1548,29 @@ function fingertips({ surface, grip }, { skin }) {
   }
 
   for (const s of sides) grip(s < 0 ? 'handL' : 'handR', pad => {
-    for (const [spread, depth, width, heights, center, curl] of digits) {
+    for (const { spread, depth, width, heights, halfway, center, curl } of digits) {
       const open = profile.map(([scale, dz], i) => [s * (350 + spread * scale), heights[i], depth + dz]);
+      const curved = halfway.map(([x, y, z]) => [s * x, y, z]);
       const closed = curl.map(([y, z], i) => [s * (i === 4 ? 350 + 0.91 * spread : center), y, z]);
+      curved.push(open[5]);
       closed.push(open[5]);
-      const start = section(open), end = section(closed);
+      const start = section(open), mid = section(curved), end = section(closed);
       surface(profile.length, 6, (i, u) => {
         if (!i && u) return null;
         const r = width * profile[i][2];
         const nail = i > 0 && i < 3 && cos(tau * u) < -0.35;
         const color = nail ? nails : shade(i === 3 || i === 0 ? warm : skin, i === 4 ? 0.90 : 1);
-        return pad(start(i, u, r), end(i, u, r), color);
+        return pad(start(i, u, r), mid(i, u, r), end(i, u, r), color);
       });
     }
     const root = [370 * s, 778, 33];
     const start = section([root, [397 * s, 761, 44], [407 * s, 738, 47], [407 * s, 721, 50], [402 * s, 714, 52]], true);
+    const mid = section([root, [396 * s, 763, 40], [402 * s, 745, 56], [388 * s, 737, 69], [381 * s, 735, 71]], true);
     const end = section([root, [392 * s, 766, 44], [394 * s, 754, 67], [376 * s, 749, 84], [370 * s, 748, 85]], true);
     surface(5, 6, (i, u) => {
       if (i === 4 && u) return null;
       const r = [11, 15, 13, 10, 0][i];
-      return pad(start(i, u, r), end(i, u, r), i === 3 && sin(tau * u) < -0.35 ? nails : warm);
+      return pad(start(i, u, r), mid(i, u, r), end(i, u, r), i === 3 && sin(tau * u) < -0.35 ? nails : warm);
     });
   });
 }

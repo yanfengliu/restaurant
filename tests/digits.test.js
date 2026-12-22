@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3, Ray, Triangle } from 'three';
-import { surfaceData, template } from '../src/characterSurface.js';
+import { gripArc, surfaceData, template } from '../src/characterSurface.js';
 import { digits } from './fixtures/hand.js';
 
 test('each thumb and finger keeps its winding, section and length throughout the grip', () => {
@@ -10,25 +10,33 @@ test('each thumb and finger keeps its winding, section and length throughout the
     for (const side of ['L', 'R']) {
       const { chains, faces } = digits(mesh, side);
       const delta = side === 'L' ? mesh.left : mesh.right;
-      const start = [], p = [], center = [], lengths = [];
+      const arc = side === 'L' ? mesh.leftArc : mesh.rightArc;
+      const start = [], p = [], center = [], lengths = [], radius = [];
       const a = new Vector3(), b = new Vector3(), outward = new Vector3();
-      for (const grip of [0, 0.31, 0.5, 0.533, 0.62, 0.75, 0.905, 0.979, 1]) {
+      for (const grip of [0, 0.071, 0.19, 0.31, 0.45, 0.5, 0.533, 0.62, 0.75, 0.761, 0.81, 0.905, 0.96, 0.979, 1]) {
+        const bend = gripArc(grip);
         for (const [digit, rows] of chains.entries()) {
           let length = 0, last;
           for (const row of rows) {
             const mean = new Vector3();
             for (const i of row) {
               start[i] ??= new Vector3().fromArray(mesh.position, 3 * i);
-              p[i] = start[i].clone().addScaledVector(a.fromArray(delta, 3 * i), grip);
+              p[i] = start[i].clone().addScaledVector(a.fromArray(delta, 3 * i), grip)
+                .addScaledVector(a.fromArray(arc, 3 * i), bend);
               mean.add(p[i]);
               center[i] = mean;
             }
             mean.divideScalar(row.size);
+            if (row.size > 1) for (const i of row) {
+              const r = p[i].distanceTo(mean);
+              radius[i] ??= r;
+              assert.ok(r > 0.89 * radius[i] && r < 1.09 * radius[i], 'pad thickness through the bend');
+            }
             if (last) length += last.distanceTo(mean);
             last = mean;
           }
           lengths[digit] ??= length;
-          assert.ok(length > 0.72 * lengths[digit], 'no collapse between poses');
+          assert.ok(Math.abs(length / lengths[digit] - 1) < 0.06, 'finger length through the bend');
           if (grip === 1) assert.ok(Math.abs(length - lengths[digit]) < 0.002, 'closed length within 2 mm');
         }
         for (const [i, j, k] of faces) {

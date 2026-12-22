@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { configureCharacterMaterial } from './wardrobe.js';
-import { template, surfaceData, surfaceGeometry } from './characterSurface.js';
+import { template, surfaceData, surfaceGeometry, gripArc } from './characterSurface.js';
 import { graspHandle } from './turner.js';
 import { bitePose } from './cutlery.js';
 import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
@@ -858,7 +858,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const relaxed = service && !motion.carry && !motion.touch ? 0.145 * (1 - w) : 0;
   let gripL = relaxed, gripR = relaxed;
   if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
-  if (motion.fork) gripR = 0.905 * motion.fork.grip;
+  if (motion.fork) gripR = 0.96 * motion.fork.grip;
   if (motion.curl) gripR = motion.curl;
   if (hold === 'prep') gripR = w * 0.85;
   if (hold === 'cook') {
@@ -876,6 +876,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     else gripR = 0.47 * service.chairGrip.weight;
   }
   grasping[2] = gripL; grasping[3] = gripR;
+  grasping[4] = gripArc(gripL); grasping[5] = gripArc(gripR);
   animateTools(group);
   u.carried.visible = carrying;
   if (carrying) {

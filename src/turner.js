@@ -53,12 +53,12 @@ export function turner(tool, { addMesh, softBox, box, material, cyl, palette }) 
 // elbow spread in each handle frame. Fitted to the skinned fingers.
 const grips = {
   pan: {
-    p: [-0.0245, 0.0448, 0.0007], n: [0.212, -0.971, -0.115],
-    d: [0.546, 0.215, -0.810], curl: 0.476, spread: 0.04,
+    p: [-0.0313, 0.0402, 0.0420], n: [0.093, -0.968, -0.232],
+    d: [0.668, 0.233, -0.707], curl: 0.45, spread: 0.04,
   },
   tool: {
-    p: [-0.0459, -0.0200, -0.0225], n: [0.935, 0.275, 0.226],
-    d: [-0.336, 0.471, 0.816], curl: 0.657, spread: 0.22,
+    p: [-0.0290, -0.0377, -0.0298], n: [0.861, 0.315, 0.399],
+    d: [-0.499, 0.669, 0.551], curl: 0.761, spread: 0.22,
   },
 };
 

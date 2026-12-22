@@ -23,14 +23,20 @@ export const template = (() => {
   return { positions, normals, indices, skinIndex, skinWeight, slots, source, shoes };
 })();
 
-function grasp(outfit, joint) {
-  const { first, offsets } = outfit[joint];
+function grasp(outfit, joint, key = 'offsets') {
+  const hand = outfit[joint];
   const delta = new Float32Array(outfit.positions.length);
-  delta.set(offsets, first);
+  delta.set(hand[key], hand.first);
   return delta;
 }
 
-// Same offsets and four morph channels at both resolutions. Keep the
+// The added offset is the deviation from a straight interpolation at
+// half curl. This parabola reaches 1 there and 0 at either end.
+export function gripArc(grip) {
+  return 4 * grip * (1 - grip);
+}
+
+// Same offsets and six morph channels at both resolutions. Keep the
 // transferable form free of Three scene objects or animation state.
 export function surfaceData(data, staff, detail) {
   const outfit = dressCharacter(template, data, staff, detail);
@@ -47,6 +53,8 @@ export function surfaceData(data, staff, detail) {
     jaw: outfit.jaw,
     left: grasp(outfit, 'handL'),
     right: grasp(outfit, 'handR'),
+    leftArc: grasp(outfit, 'handL', 'arc'),
+    rightArc: grasp(outfit, 'handR', 'arc'),
   };
 }
 
@@ -59,6 +67,7 @@ export function surfaceGeometry(data) {
   geometry.setAttribute('skinWeight', new BufferAttribute(data.skinWeight, 4));
   geometry.setIndex(new BufferAttribute(data.index, 1));
   geometry.morphTargetsRelative = true;
-  geometry.morphAttributes.position = [data.blink, data.jaw, data.left, data.right].map(a => new BufferAttribute(a, 3));
+  geometry.morphAttributes.position = [data.blink, data.jaw, data.left, data.right, data.leftArc, data.rightArc]
+    .map(a => new BufferAttribute(a, 3));
   return geometry;
 }
