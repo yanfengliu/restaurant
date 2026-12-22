@@ -256,3 +256,10 @@ The owner chose an upbeat, vibrant restaurant with physically plausible movement
 - [BC Cook Articulation Committee, Food Service Positions and Job Titles](https://opentextbc.ca/workinginfoodserviceindustry/chapter/food-service-positions-and-job-titles/) distinguishes order taking, running food and clearing tables. Workers in the game can perform multiple jobs according to their priorities. Handoff time and demand are game parameters.
 
 All scenes, mesh additions, procedural textures, pose controls and UI illustrations are project-authored. The photographs were viewed for reference only. No reference assets are distributed with the game.
+
+
+## Open kitchen, 2026-12-22
+
+The [Vulcan 36-inch restaurant range](https://www.vulcanequipment.com/ranges/endurance-series-stainless-steel-36-gas-range-6-30000-btu-burners-standard-oven) measures 36 by 34 by 58 inches including the high back, or about 0.91 by 0.86 by 1.47 m. See the [specification](https://www.vulcanequipment.com/sites/default/files/webdam_asset/86180559.pdf). I inspected its [product photograph](https://www.vulcanequipment.com/sites/default/files/styles/image_wide/public/webdam_asset/87590118.png.webp?itok=7QYkc_s-) directly. A bright folded steel lip extends beyond the dark grates. The recessed dial row, offset handle, narrow gasket shadow around the oven front and small metal supports remain legible from across a kitchen.
+
+The restaurant range uses a 0.96 m top, a 0.88 m deck, an active ring at 0.93 m and a 1.35 m warming shelf. These are artistic dimensions in the one-metre grid. The three-ring layout, pale landing inset, green enamel and brass accents are original choices. The fourth quadrant is clear of iron so Sam can collect a dish. When the range turns, the cook chooses a real grate and changes hands when the landing inset is on the working side. The catalog and the simulation still define one active order per stove.

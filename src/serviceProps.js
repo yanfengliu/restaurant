@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
+import { RECIPES } from './catalog.js';
 
 // All offsets are metres from the palm. Local +Z points away from the actor.
 export function createUtensils({ box, cyl, softBox, material, palette }) {
@@ -26,6 +28,7 @@ export function createUtensils({ box, cyl, softBox, material, palette }) {
       cyl(pencil, 0.001, 0.02, darkwood, -0.012, -0.083, 0, 6, 0.006);
 
       const spatula = hand('cook');
+      spatula.rotation.order = 'YXZ';
       spatula.rotation.x = 0.33;
       softBox(spatula, 0.032, 0.022, 0.162, 0.008, darkwood, 0, 0, 0.012);
       box(spatula, 0.016, 0.008, 0.126, steel, 0, 0, 0.142);
@@ -108,16 +111,17 @@ function vapour(scene) {
   return mist;
 }
 
-export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren }) {
+export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts }) {
   const glow = new THREE.PointLight(0xff843b, 0, 1.68, 2);
   const mist = vapour(scene);
   const cycle = new THREE.Color();
-  const pans = new Map();
+  const pans = new Map(), poses = new Map();
+  const duration = new Map(RECIPES.map(item => [item.id, item.cookTime]));
   scene.add(glow);
   const ember = material('#ef7a31', { emissive: '#ff510e', emissiveIntensity: 3.5, roughness: 0.36 });
   const copper = material('#c56935', { roughness: 0.3, metalness: 0.4 });
   const steel = palette.steel;
-  function skillet(recipe) {
+  function skillet() {
     const pan = new THREE.Group(), burner = new THREE.Group();
     pan.add(burner);
     const ring = addMesh(burner, new THREE.TorusGeometry(0.148, 0.017, 7, 26), ember);
@@ -130,51 +134,99 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     grip.rotation.y = 0.97;
     box(grip, 0.031, 0.018, 0.14, steel, 0, 0.07, 0.241);
     softBox(grip, 0.056, 0.041, 0.214, 0.019, palette.darkwood, 0, 0.079, 0.38);
-    const isMeat = recipe === 'burger' || recipe === 'steak';
-    cyl(pan, isMeat ? 0.099 : 0.157, isMeat ? 0.03 : 0.012, material(isMeat ? '#703720' : '#dc9835'), 0, 0.107, 0.009, 17);
-    for (let i = 0; i < 5; i++) {
-      const piece = box(pan, 0.015, 0.006, isMeat ? 0.15 : 0.12,
-        isMeat ? palette.soil : i % 2 ? palette.leaf : palette.red, 0.029 * (i - 2), isMeat ? 0.124 : 0.115, 0);
-      piece.rotation.y = isMeat ? 0.13 : i * 1.8;
-    }
-    scene.add(pan);
-    return { pan, burner };
+    const ingredients = new THREE.Group();
+    scene.add(pan, ingredients);
+    const pose = { blade: new THREE.Vector3(), cover: new THREE.Vector3() };
+    return { pan, burner, grip, ingredients, pose, plate: new THREE.Vector3(), start: 0, end: -10 };
   }
+
+  function loadFood(record, recipe) {
+    if (record.recipe === recipe) return;
+    clearChildren(record.ingredients);
+    record.recipe = recipe;
+    record.parts = null;
+    if (!recipe) return;
+    if (recipe === 'burger') {
+      record.parts = burgerParts(record.ingredients);
+      return;
+    }
+    const meat = recipe === 'steak';
+    const g = record.ingredients;
+    cyl(g, meat ? 0.099 : 0.157, meat ? 0.03 : 0.012, material(meat ? '#703720' : '#dc9835'), 0, 0.107, 0.009, 17);
+    for (let i = 0; i < 5; i++) {
+      const piece = box(g, 0.015, 0.006, meat ? 0.15 : 0.12,
+        meat ? palette.soil : i % 2 ? palette.leaf : palette.red, 0.029 * (i - 2), meat ? 0.124 : 0.115, 0);
+      piece.rotation.y = meat ? 0.13 : i * 1.8;
+    }
+  }
+
   function update(game, objects, reset) {
     const now = game.elapsed;
+    poses.clear();
     for (const [id, record] of pans) {
-      if (reset || now - record.end > 1.25) {
-        clearChildren(record.pan);
-        scene.remove(record.pan);
+      if (reset || record.source !== objects.get(id)) {
+        clearChildren(record.pan); clearChildren(record.ingredients);
+        scene.remove(record.pan, record.ingredients);
         pans.delete(id);
       } else record.active = false;
     }
-    for (const order of game.orders) {
-      if (order.state !== 'cooking' || !order.staffId) continue;
-      const source = objects.get(order.sourceId);
-      const cook = game.staff.find(s => s.id === order.staffId);
-      if (!source || !cook || cook.path.length || cook.blocked) continue;
+    for (const [id, source] of objects) {
       const type = source.userData.data.type;
       if (type !== 'stove' && type !== 'fryer') continue;
-      if (!pans.has(order.id)) pans.set(order.id, { ...skillet(order.recipeId), start: now - order.progress });
-      const record = pans.get(order.id);
-      const yaw = Math.atan2(cook.x + 0.5 - source.position.x, cook.z + 0.5 - source.position.z);
-      record.pan.rotation.y = yaw;
-      record.pan.position.set(-0.213, 0.932, 0.218).applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw).add(source.position);
-      if (type === 'fryer') record.pan.position.copy(source.position).y += 1.17;
-      record.active = true; record.end = now + 0.25;
+      if (pans.has(id)) continue;
+      const record = skillet();
+      record.source = source;
       record.frying = type === 'fryer';
+      record.pan.rotation.y = source.rotation.y;
+      record.pan.position.copy(hotRing).applyQuaternion(source.quaternion).add(source.position);
+      if (record.frying) record.pan.position.copy(source.position).y += 1.17;
+      record.plate.copy(pass).applyQuaternion(source.quaternion).add(source.position);
+      pans.set(id, record);
+    }
+    for (const order of game.orders) {
+      if (order.state !== 'cooking' || !order.staffId) continue;
+      const record = pans.get(order.sourceId);
+      const cook = game.staff.find(s => s.id === order.staffId);
+      if (!record || !cook || cook.path.length || cook.blocked) continue;
+      const source = record.source;
+      const placement = panPlacement(source.userData.data, cook);
+      record.pan.rotation.y = placement.yaw;
+      record.grip.rotation.y = placement.flip ? -0.925 : 0.925;
+      if (!record.frying) record.pan.position.copy(placement.offset).add(source.position);
+      record.active = true;
+      record.start = now - order.progress;
+      record.end = record.start + duration.get(order.recipeId);
+      record.rotation = source.rotation.y;
+      loadFood(record, record.frying ? null : order.recipeId);
+      if (record.parts) {
+        record.ingredients.position.set(0, 0, 0);
+        record.ingredients.rotation.set(0, 0, 0);
+        for (const mesh of record.parts) mesh.rotation.y = record.rotation;
+        if (Math.cos(record.rotation - placement.yaw) > 0.99) poses.set(cook.id, record.pose);
+      } else {
+        record.ingredients.position.copy(record.pan.position);
+        record.ingredients.rotation.copy(record.pan.rotation);
+      }
+    }
+    for (const record of pans.values()) {
+      if (record.active) continue;
+      if (record.recipe) record.end = Math.min(now, record.end);
+      loadFood(record, null);
     }
   }
   function draw(clock) {
     glow.intensity = 0; mist.count = 0;
     mist.material.uniforms.clock.value = clock;
     for (const p of pans.values()) {
-      p.pan.visible = p.active && !p.frying;
+      p.pan.visible = !p.frying;
+      p.burner.visible = p.active;
+      p.ingredients.visible = p.active;
+      if (p.parts) plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose);
       if (p.active && !p.frying && !glow.intensity) {
         glow.intensity = 0.28 + Math.sin(clock * 15) * 0.019;
         glow.position.copy(p.pan.position); glow.position.y += 0.045;
       }
+      if (!p.active && (clock - p.end > 1.25 || p.end > clock)) continue;
       if (mist.count >= mist.instanceMatrix.count) continue;
       temp.position.copy(p.pan.position); temp.position.y += 0.425;
       temp.updateMatrix();
@@ -189,7 +241,7 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     mist.geometry.dispose(); mist.material.dispose(); mist.dispose(); glow.dispose();
     pans.clear();
   }
-  return { update, draw, dispose };
+  return { update, draw, dispose, pose: id => poses.get(id) };
 }
 
 // The directional shadow is a view of the sun. These small soft footprints

@@ -5,6 +5,7 @@ import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } f
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
+import { kitchen, pass } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
@@ -117,7 +118,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function cyl(parent, radius, h, mat, x = 0, y = h / 2, z = 0, vertices = 12, top = radius) { return addMesh(parent, new THREE.CylinderGeometry(top, radius, h, vertices), mat, x, y, z); }
   function sphere(parent, radius, mat, x, y, z, detail = 0) { return addMesh(parent, new THREE.IcosahedronGeometry(radius, detail), mat, x, y, z); }
   const craft = workshop(addMesh);
-  const dining = diningRoom({ material, painted, palette, box, softBox, cyl, addMesh, craft });
+  const tools = { material, painted, palette, box, softBox, cyl, addMesh, craft };
+  const dining = diningRoom(tools);
+  const line = kitchen(tools);
   function stem(group, x = 0, y = 0.9, z = 0) {
     cyl(group, 0.018, 0.25, palette.leaf, x, y + 0.11, z, 5);
     for (let i = 0; i < 5; i++) sphere(group, 0.048, palette.red, x + Math.cos(i * TAU / 5) * 0.043, y + 0.25, z + Math.sin(i * TAU / 5) * 0.043);
@@ -130,7 +133,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  const { ingredientModel, wareModel } = createCuisine({ addMesh, material });
+  const { ingredientModel, wareModel, burgerParts } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -173,14 +176,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         break;
       }
       case 'stove': case 'oven':
-        cabinet(g); box(g, 0.74, 0.42, 0.035, palette.black, 0, 0.4, 0.427); box(g, 0.6, 0.29, 0.042, material('#48514d'), 0, 0.42, 0.448);
-        box(g, 0.61, 0.035, 0.055, palette.steel, 0, 0.65, 0.475);
-        for (const x of [-0.27, -0.09, 0.09, 0.27]) { const knob = cyl(g, 0.036, 0.035, palette.black, x, 0.765, 0.446, 8); knob.rotation.x = Math.PI / 2; }
-        for (const x of [-0.22, 0.22]) for (const z of [-0.22, 0.22]) {
-          cyl(g, 0.12, 0.025, palette.black, x, 0.916, z, 12);
-          box(g, 0.29, 0.025, 0.025, palette.black, x, 0.934, z); box(g, 0.025, 0.025, 0.29, palette.black, x, 0.934, z);
-        }
-        box(g, 0.86, 0.2, 0.09, palette.steel, 0, 0.98, -0.39); break;
+        line.range(g, color && material(color, { roughness: 0.29 })); break;
       case 'fridge':
         box(g,0.85,1.7,0.13,palette.cream,0,0.87,-0.34);box(g,0.85,0.16,0.8,palette.cream,0,0.12,0);box(g,0.85,0.16,0.8,palette.cream,0,1.67,0);
         for(const x of [-0.37,0.37])box(g,0.11,1.5,0.8,palette.cream,x,0.87,0);
@@ -189,14 +185,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       case 'counter':
         box(g,0.98,0.76,0.85,palette.cream,0,0.43,0);box(g,1,0.075,0.96,palette.white,0,0.855,0);box(g,0.94,0.08,0.8,palette.trim,0,0.09,0);
         for(const x of [-0.24,0.24]){box(g,0.455,0.61,0.025,palette.white,x,0.43,0.44);box(g,0.025,0.14,0.035,palette.black,x+(x<0?0.15:-0.15),0.5,0.465);}break;
-      case 'prep':
-        cabinet(g);
-          box(g, 0.4, 0.028, 0.33, palette.lightwood, 0, 0.925, 0);
-          box(g, 0.21, 0.015, 0.045, palette.steelDark, 0.06, 0.95, 0.02); box(g, 0.11, 0.025, 0.055, palette.black, -0.1, 0.95, 0.02);
-          sphere(g, 0.08, material('#bc4d35'), 0.08, 0.98, -0.11);
-        break;
-      case 'cuttingboard':
-        box(g,0.6,0.035,0.44,palette.lightwood,0,0.92,0);box(g,0.25,0.012,0.065,palette.steel,0.06,0.946,0.02);box(g,0.13,0.023,0.06,palette.darkwood,-0.13,0.947,0.02);break;
+      case 'prep': line.prep(g, color && material(color, { roughness: 0.29 })); break;
+      case 'cuttingboard': line.board(g, true); break;
       case 'shelf':case 'bigshelf':{
         const levels=type==='shelf'?3:6,spacing=type==='shelf'?0.45:0.33,top=0.22+(levels-1)*spacing;
         for(const x of [-0.45,0.45])for(const z of [-0.27,0.27])box(g,0.045,top+0.25,0.045,palette.cream,x,(top+0.25)/2,z);
@@ -508,7 +498,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
   const contacts = ambientContacts(scene);
-  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren });
+  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts });
   let actors = [];
   function makePerson(data, staff) {
     const group = personModel(data, staff);
@@ -594,6 +584,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       const reset = Boolean(u.resetPlacement);
       const plan = choreograph(u, group.rotation.y, time, fraction, dt, reset);
       const { x, z, heading, moving, seated, tableDistance, service } = plan;
+      if (u.isStaff) service.plating = hearth.pose(u.data.id);
       const placement = updateCharacterPlacement(group, {
         x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,
       });
@@ -684,7 +675,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const order=unit.state==='order'?(game.orders||[]).find(entry=>entry.id===unit.orderId):null;
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
-        position.set(unit.state==='washing'?0:0.18, type==='table'?0.845:type==='fryer'?1.22:0.95,unit.state==='washing'?0.04:0.2);position.y+=index*0.028;
+        position.set(unit.state==='washing'?0:pass.x, type==='table'?0.845:type==='fryer'?1.22:pass.y,unit.state==='washing'?0.04:pass.z);position.y+=index*0.028;
         // A finished plate stays at its original cover until a busser
         // lifts it. Re-use the seat on a freshly loaded departure too.
         if (unit.state === 'dirty' && type === 'table') {

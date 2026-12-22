@@ -1,4 +1,5 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
+import { panPlacement } from './kitchen.js';
 
 const { smoothstep: smooth, clamp } = MathUtils;
 const angleGap = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -141,7 +142,10 @@ export function servicePlan(game, actor, findObject, findWare) {
   plan.look = destination;
   switch (actor.task) {
     case 'cooking':
-      if (order?.state === 'cooking') plan.action = ['stove', 'oven', 'fryer'].includes(destination?.type) ? 'cook' : 'prep';
+      if (order?.state === 'cooking') {
+        plan.action = ['stove', 'oven', 'fryer'].includes(destination?.type) ? 'cook' : 'prep';
+        if (destination?.type === 'stove') plan.flip = panPlacement(destination, actor).flip;
+      }
       break;
     case 'taking-order':
       plan.look = guest; plan.action = 'write';
@@ -311,6 +315,6 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal },
+    service: { clock, progress, gaze, action, touch, handoff, meal: plan.meal, flip: plan.flip },
   }, progress, reset);
 }

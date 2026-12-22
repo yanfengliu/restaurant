@@ -211,6 +211,7 @@ function serviceArms(group, heading, forward, distance, service) {
   const left = right.clone().negate();
   m.bite = 0;
   m.sandwich = null;
+  m.scoop = null;
   if (m.seated > 0.001) {
     const edge = Math.max(0.35, distance - 0.43);
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
@@ -281,10 +282,27 @@ function serviceArms(group, heading, forward, distance, service) {
     const chop = Math.sin(11 * clock);
     if (active === 'cook' || active === 'prep') {
       const cutting = active === 'prep';
-      const x = cutting ? 0.075 + 0.035 * Math.sin(stir) : 0.142 + 0.065 * Math.cos(stir);
-      const y = cutting ? 1.074 + 0.052 * chop : 1.121 + 0.028 * Math.cos(2 * stir);
-      reach(group, 'L', weight, new THREE.Vector3(-0.18, 1.025, 0.49), down, forward);
-      reach(group, 'R', weight, new THREE.Vector3(x, y, 0.48 + 0.055 * Math.sin(stir)), left, forward);
+      const flip = active === 'cook' && service?.flip;
+      const sign = flip ? -1 : 1;
+      const x = cutting ? 0.206 + 0.035 * Math.sin(stir) : 0.221 + 0.053 * Math.cos(stir);
+      const y = cutting ? 1.074 + 0.052 * chop : 1.142 + 0.013 * Math.cos(2 * stir);
+      const offHand = new THREE.Vector3(-sign * 0.138, 1.034, 0.515);
+      const toolHand = new THREE.Vector3(x * sign, y, 0.534 + 0.045 * Math.sin(stir));
+      const plating = service?.plating;
+      if (plating?.scoop) {
+        const tip = group.worldToLocal(plating.blade.clone());
+        const { slope, scoopYaw, scoop, fold } = plating;
+        const reach = 0.25 * Math.cos(slope);
+        tip.x -= reach * Math.sin(scoopYaw);
+        tip.y += 0.25 * Math.sin(slope);
+        tip.z -= reach * Math.cos(scoopYaw);
+        toolHand.lerp(tip, scoop);
+        offHand.lerp(group.worldToLocal(plating.cover.clone()), fold);
+        offHand.y += 0.096 * Math.sin(fold * Math.PI);
+        m.scoop = plating;
+      }
+      reach(group, flip ? 'R' : 'L', weight, offHand, down, forward);
+      reach(group, flip ? 'L' : 'R', weight, toolHand, flip ? right : left, forward);
     }
     if (active === 'write') {
       reach(group, 'L', weight, new THREE.Vector3(-0.093, 1.135, 0.332), up, forward);
@@ -332,7 +350,7 @@ function animateTools(group) {
   for (const tool of u.tools) {
     tool.visible = tool.name === m.gesture && m.actionWeight > 0.08;
     if (!tool.visible) continue;
-    const side = tool.userData.side;
+    const side = tool.name === 'cook' && m.flip ? 'L' : tool.userData.side;
     const bone = u.bones['hand' + side];
     tool.position.copy(u.palms[side]).applyMatrix4(bone.matrixWorld);
     group.worldToLocal(tool.position);
@@ -341,7 +359,14 @@ function animateTools(group) {
       const t = m.bite;
       tool.rotation.set(0.36 - 0.97 * t, -0.59 - 1.36 * t, 0, 'YXZ');
     }
-    if (tool.name === 'cook') tool.rotation.y = -0.11 - 0.2 * Math.cos(m.clock * 5.3);
+    if (tool.name === 'cook') {
+      tool.rotation.y = (m.flip ? 1 : -1) * (0.056 + 0.121 * Math.cos(m.clock * 5.3));
+      tool.rotation.x = 0.326 + 0.04 * Math.cos(m.clock * 10.6);
+      if (m.scoop) {
+        tool.rotation.x = THREE.MathUtils.lerp(tool.rotation.x, m.scoop.slope, m.scoop.scoop);
+        tool.rotation.y = THREE.MathUtils.lerp(tool.rotation.y, m.scoop.scoopYaw, m.scoop.scoop);
+      }
+    }
   }
 }
 
@@ -422,6 +447,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   motion.carry += ((carrying ? 1 : 0) - motion.carry) * (initial ? 1 : 1 - Math.exp(-dt * 8));
   const action = service?.action || '';
   motion.clock = service?.clock || 0;
+  if (action === 'cook') motion.flip = service.flip;
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
   motion.actionWeight = THREE.MathUtils.lerp(motion.actionWeight || 0, active ? 1 : 0, blend);
@@ -449,6 +475,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const phase = motion.cycle * Math.PI * 2, stride = motion.walk * (1 - motion.seated);
   const clock = motion.clock, breath = Math.sin(clock * 1.85 + u.seed);
   const working = ['cook', 'prep', 'clean', 'wash'].includes(motion.gesture) ? motion.actionWeight : 0;
+  const finishing = (service?.plating?.lean || 0) * working;
   const dining = service?.meal;
   const bitePhase = dining ? (service.progress % dining.interval) / dining.interval : 0;
   const lift = smooth(bitePhase, 0.2, 0.447) - smooth(bitePhase, 0.56, 0.823);
@@ -461,10 +488,10 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
   bones.root.position.y -= (0.2275 + 0.046 * act) * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
-  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.137 * reachForward + 0.035 * balancing;
+  bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);

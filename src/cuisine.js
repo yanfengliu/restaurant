@@ -215,7 +215,7 @@ function tomato(m, x, y, z, r) {
   }
 }
 
-function burger(m, stage) {
+function burger(m, stage, filling = m, crown = m) {
   const portion = [0, 0.28, 0.57, 1][stage];
   const layer = (profile, shape, n = 16, filling) => m.turn(profile, n, shape, portion, filling);
   layer([[0, 12, 0x76401c], [72, 13, 0x99521b], [86, 23, 0xcc681e], [88, 34, 0xe89c41], [85, 42, 0xffcc76], [0, 43, 0xf3b969]], null, 16, 0xffcd7d);
@@ -224,11 +224,13 @@ function burger(m, stage) {
       const wave = sin(7 * a) + 0.6 * cos(11 * a);
       return [x * (1 + 0.07 * wave), y + (j === 2 || j === 3 ? 9 * wave : 0), z * (1 + 0.05 * wave)];
     }, 30);
+  m = filling;
   layer([[0, 46, 0x642914], [81, 49, 0x502618], [93, 57, 0x6c3220], [95, 70, 0x944628],
     [86, 79, 0x642717], [0, 80, 0x944628]], (x, y, z, a, j) => {
     const k = 1 + 0.023 * cos(8 * a + j) + 0.018 * sin(5 * a);
     return [x * k, y + (x ? sin(6 * a + j) * 2 : 0), z * k];
   }, 22);
+  m = crown;
   layer([[0, 78, 0xef9014], [1, 77, 0xfe9811], [1, 83, 0xffbb12], [0.85, 85, 0xffc31d], [0, 86, 0xffe05c]],
     (x, y, z, a, j) => {
       const edge = 93 / Math.pow(cos(a + 0.25) ** 8 + sin(a + 0.25) ** 8, 0.125);
@@ -527,5 +529,17 @@ export function createCuisine({ addMesh, material }) {
     return group;
   }
 
-  return { wareModel, ingredientModel };
+  function burgerParts(parent) {
+    // These are the very same surfaces as the plated sandwich. They only
+    // need independent transforms between commitment and final assembly.
+    const heel = new Sculpture(), filling = new Sculpture(), crown = new Sculpture();
+    burger(heel, 3, filling, crown);
+    return [heel, filling, crown].map(part => {
+      const mesh = addMesh(parent, part.geometry(), finish);
+      mesh.scale.setScalar(0.9);
+      return mesh;
+    });
+  }
+
+  return { wareModel, ingredientModel, burgerParts };
 }
