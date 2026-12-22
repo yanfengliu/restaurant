@@ -3,6 +3,7 @@ import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, contactField } from './finishes.js';
 import { neighborhood } from './neighborhood.js';
+import { avenue } from './avenue.js';
 import { traffic } from './traffic.js';
 import { receiving } from './receiving.js';
 import { serviceCamera } from './serviceCamera.js';
@@ -218,6 +219,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const releaseSky = daylight(scene, renderer, lightProfile);
 
   neighborhood(tools, garden, batches.replace);
+  const blocks = avenue(scene, tools);
   const street = traffic(tools, batches);
   const delivery = receiving(scene, { ...tools, ingredientModel }, batches, lights, groundAt);
   const roof = ceiling({ ...tools, clearChildren }, batches);
@@ -1239,6 +1241,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       renderer.compile(scene, camera);
       warmed = true;
     }
+    blocks.update(camera);
     renderer.render(scene, camera);
   }
 
