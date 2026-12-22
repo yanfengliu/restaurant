@@ -10,6 +10,7 @@ import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
 import { forkName, moveFork } from './cutlery.js';
 import { diningRoom } from './dining.js';
+import { fixtures as createFittings } from './fixtures.js';
 import { createRinse } from './rinse.js';
 import { basin, cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
 import { createCuisine } from './cuisine.js';
@@ -131,6 +132,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const craft = workshop(addMesh);
   const tools = { material, painted, palette, box, softBox, cyl, addMesh, craft };
   const dining = diningRoom(tools);
+  const fittings = createFittings(tools);
   const line = kitchen(tools);
   const fabric = architecture(tools);
   const shade = material('#000000', { colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
@@ -184,10 +186,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         box(g, 0.91, 1.01, 0.66, palette.darkwood, 0, 0.505, 0); box(g, 0.99, 0.1, 0.9, palette.lightwood, 0, 1.06, 0);
         for (const x of [-0.35, -0.12, 0.12, 0.35]) box(g, 0.018, 0.85, 0.025, palette.wood, x, 0.52, 0.35);
         cyl(g, 0.055, 0.18, palette.glass, 0.2, 1.19, 0.1, 10); break;
-      case 'toilet':
-        cyl(g, 0.19, 0.3, palette.white, 0, 0.19, 0.06, 12); const bowl = cyl(g, 0.27, 0.16, palette.white, 0, 0.41, 0.09, 16); bowl.scale.z = 1.3;
-        const water = cyl(g, 0.18, 0.016, material('#8fa8a8'), 0, 0.5, 0.1, 16); water.scale.z = 1.3;
-        box(g, 0.5, 0.52, 0.19, palette.white, 0, 0.58, -0.24); box(g, 0.53, 0.045, 0.23, palette.cream, 0, 0.86, -0.24); box(g, 0.08, 0.02, 0.04, palette.steel, 0.16, 0.89, -0.24); break;
+      case 'toilet': fittings.toilet(g); break;
       case 'plant': garden.plant(g, seed); break;
       case 'flowerbox': garden.flowerbox(g, seed); break;
       case 'wall': case 'window': case 'door': fabric.wall(g, type, connections, elevation); break;
@@ -195,9 +194,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         box(g, 0.94, 0.85, 0.14, palette.wood, 0, 0.45, 0); box(g, 1, 0.065, 0.21, palette.lightwood, 0, 0.91, 0);
         for (const x of [-0.4, 0.4]) box(g, 0.11, 0.94, 0.19, palette.darkwood, x, 0.5, 0); break;
       case 'bin': line.bin(g, color && material(color, { roughness: 0.29 })); break;
-      case 'lamp':
-        cyl(g, 0.22, 0.055, palette.black, 0, 0.045, 0, 12); cyl(g, 0.035, 1.4, palette.brass, 0, 0.74, 0, 8); cyl(g, 0.3, 0.32, palette.cream, 0, 1.52, 0, 8, 0.17);
-        sphere(g, 0.09, material('#ffdd94', { emissive: '#d89e38', emissiveIntensity: 0.4 }), 0, 1.4, 0); break;
+      case 'lamp': fittings.lamp(g); break;
       case 'painting': fabric.painting(g); break;
       case 'clock': fabric.timepiece(g); break;
       default: cabinet(g);
