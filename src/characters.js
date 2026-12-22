@@ -185,6 +185,7 @@ function groundCharacter(group, support) {
 // skinned armature. The same palm anchors drive utensils and actual tableware.
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
+const rimDistance = 0.157, rimRise = 0.054;
 const mouthInHead = new THREE.Vector3(0, 1.537, 0.116).applyMatrix4(rest[names.head].world.clone().invert());
 const smooth = THREE.MathUtils.smoothstep;
 
@@ -292,7 +293,9 @@ function serviceArms(group, heading, forward, distance, service) {
     m.contact = contact.clone();
     m.touch = service.touch;
   }
-  const strength = Math.max(m.carry, m.touch || 0);
+  const touch = m.touch || 0;
+  const strength = Math.max(m.carry, smooth(touch, 0, 0.66));
+  m.rim = smooth(touch, 0.29, 0.91);
   if (strength > 0.001) {
     const palm = new THREE.Vector3(0.34, 1.06, 0.35);
     if (service) {
@@ -305,7 +308,10 @@ function serviceArms(group, heading, forward, distance, service) {
     }
     if (m.contact && m.touch > 0.001) {
       palm.lerp(m.contact, m.touch);
-      palm.y += Math.sin(Math.PI * m.touch) * 0.072;
+      // Near a work surface, let the fingertips support the rolled lip
+      // instead of trapping the palm between the crockery and the table.
+      palm.y += Math.sin(Math.PI * m.touch) * 0.072 + m.rim * rimRise;
+      palm.z -= m.rim * rimDistance;
     }
     reach(group, 'R', strength, palm, up, forward);
   }
@@ -542,7 +548,9 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     // Pickup pronation is continuous. Ware stays level and directly above the
     // moving palm rather than inheriting its temporary wrist angle.
     const palm = u.palms.R.clone().applyMatrix4(bones.handR.matrixWorld);
-    u.carried.position.copy(bones.handR.worldToLocal(palm.addScaledVector(up, 0.026)));
+    palm.addScaledVector(up, 0.026 - motion.rim * rimRise)
+      .addScaledVector(forward, motion.rim * rimDistance);
+    u.carried.position.copy(bones.handR.worldToLocal(palm));
     u.carried.quaternion.copy(worldOrientation(bones.handR).invert().multiply(heading));
   }
   u.indicator.position.y = worldPoint(bones.head).y - group.position.y + 0.43;

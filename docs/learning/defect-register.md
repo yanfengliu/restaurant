@@ -31,3 +31,10 @@ The 18-second replay exposed a stationary cook, a plate jumping from the stove, 
 The same measured pickup moved 0.0022 m at 60 Hz after the change. Tests in tests/serviceMotion.test.js check both transfers at 30, 60, 144 and 240 Hz, keep ware level over a real skinned palm, limit the carrying pivot and require the plate to clear a diner head proxy. They also check the placement of each side of a rotated setting. The Blender bridge checks planted feet, hand orientation, bounds and continuity. These checks do not rule out every mesh intersection.
 
 Across 64 matched seeds in 960-second starter shifts, median paid meals rose from 50 to 54 and the median number of close pairs across all steps fell from 329 to 47. Paid counts improved in 45 seeds, tied in 7 and declined in 12. Median first payment rose from 47.5 to 49 seconds. Run `node scripts/service-study.mjs 64 960 --raw` against each engine with the same script and compare the second lines by seed. Tests in tests/serviceReplay.test.js also compare the entire service state across display schedules, disable and restore serving before the first assignment, and close and reopen the exit before payment.
+
+
+## 2026-12-22 — Visible food through a change of owner
+
+At f16fa07, frames 466 to 478 of the close replay lost the burger for 0.43 seconds. The scene moved the mesh into the world before the diner had finished the previous gesture. Sam's support point also stayed 26 mm below the plate base at release, inside the tabletop.
+
+The detachable part now follows the ceramic base until the actual lift. The waiter shifts to the near rim, with the palm 28 mm above the tabletop at release. At 60 Hz the two plate transfers moved 1.9 and 2.2 mm in a frame. The same close route, seen from both sides, retained the burger through withdrawal, reach and bite. Tests in tests/cuisine.test.js reproduce the full gesture transition. The service motion test checks the rim grip at four display rates. A cleared plate also keeps its last visible place setting instead of jumping to the middle of a dirty table.

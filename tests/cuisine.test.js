@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { INGREDIENTS, RECIPES, TABLEWARE } from '../src/catalog.js';
 import { createCuisine } from '../src/cuisine.js';
+import { placeSandwich } from '../src/serviceMotion.js';
+import { createCharacter, updateCharacter } from '../src/characters.js';
 import { staticGeometry } from '../src/staticGeometry.js';
 
 function kitchen(t) {
@@ -141,4 +143,44 @@ test('baking service props preserves their painted colours', t => {
   assert.equal(layer.children.length, 1);
   const expected = props.flatMap(group => group.children.flatMap(mesh => Array.from(mesh.geometry.attributes.color.array)));
   assert.deepEqual(Array.from(layer.children[0].geometry.attributes.color.array), expected);
+});
+
+
+test('the same sandwich rests on its plate during withdrawal, grip and release', t => {
+  const dish = kitchen(t).wareModel('plate', { recipeId: 'burger' });
+  const sandwich = dish.getObjectByName('sandwich');
+  const diner = createCharacter({ name: 'Diner', id: 'guest-99' }, false);
+  t.after(() => diner.userData.disposeCharacter());
+  const motion = diner.userData.motion;
+  sandwich.geometry.computeBoundingBox();
+  const centre = sandwich.geometry.boundingBox.getCenter(new THREE.Vector3());
+  dish.remove(sandwich);
+  dish.scale.setScalar(0.9);
+  sandwich.scale.setScalar(0.9);
+  diner.position.set(10.372, 0.1, 10.5);
+  diner.rotation.y = -Math.PI / 2;
+  dish.position.set(9.77, 0.945, 10.5);
+  const position = new THREE.Vector3(), prior = new THREE.Vector3();
+  let waiting = 0, lifted = 0;
+  for (let beat = -30; beat <= 234; beat++) {
+    const progress = beat / 60;
+    updateCharacter(diner, { dt: 1 / 60, seated: true, tableDistance: 0.872, snap: beat === -30,
+      service: { clock: 23 + progress, progress, action: beat < 0 ? 'accept' : 'sandwich',
+        meal: beat >= 0 ? { interval: 3.9, portion: 3 } : null } });
+    if (beat < 0) continue;
+    placeSandwich(sandwich, dish, diner);
+    sandwich.localToWorld(position.copy(centre));
+    if (!motion.sandwich) waiting++;
+    if (motion.bite === 0) {
+      assert.ok(Math.abs(sandwich.position.y - dish.position.y) < 1e-6, 'same ceramic base at ' + beat);
+      assert.ok(Math.hypot(position.x - dish.position.x, position.z - dish.position.z) < 1e-6);
+    }
+    if (motion.bite > 0.99) {
+      assert.ok(position.y > 1.2);
+      lifted++;
+    }
+    if (beat > 0) assert.ok(position.distanceTo(prior) < 0.027, 'no jump at ' + beat);
+    prior.copy(position);
+  }
+  assert.ok(waiting > 12 && lifted > 20, 'cover the gap between poses and the first bite');
 });

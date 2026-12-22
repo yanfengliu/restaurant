@@ -7,7 +7,7 @@ import { workshop } from './workshop.js';
 import { diningRoom } from './dining.js';
 import { createCuisine } from './cuisine.js';
 import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
-import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, mealCycle } from './serviceMotion.js';
+import { chairInset, sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, placeSandwich, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
 import { createCharacter, appearanceKey, updateCharacter, updateCharacterPlacement, characterBounds } from './characters.js';
@@ -623,18 +623,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     map.delete(id);
   }
   function serveBite(group) {
-    const { data, motion } = group.userData;
-    const meal = sandwiches.get(data.wareId);
-    if (!meal || !motion.sandwich) return;
-    // Preserve one mesh through the lift. Rotation is relative to the guest
-    // and the cut edge of the bun faces the mouth, even on a rotated table.
-    meal.quaternion.copy(group.quaternion).multiply(facingDiner);
-    meal.position.copy(meal.geometry.boundingBox.getCenter(foodCenter))
-      .multiplyScalar(-meal.scale.x).applyQuaternion(meal.quaternion)
-      .add(group.localToWorld(foodPosition.copy(motion.sandwich)));
+    const { wareId } = group.userData.data;
+    const meal = sandwiches.get(wareId);
+    if (meal) placeSandwich(meal, wareProps.get(wareId), group);
   }
-  const foodCenter = new THREE.Vector3(), foodPosition = new THREE.Vector3();
-  const facingDiner = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.PI);
   function syncSupplies(){
     const supplies=game?.supplies;
     if(!supplies){for(const id of stockProps.keys())removeProp(stockProps,id);for(const id of wareProps.keys())removeProp(wareProps,id);return;}
@@ -678,6 +670,17 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         const locationId=order?.sourceId||unit.locationId||unit.sinkId;parent=objects.get(locationId);
         const type=parent?.userData.data?.type,index=locationIndices.get(locationId)||0;locationIndices.set(locationId,index+1);
         position.set(unit.state==='washing'?0:0.18, type==='table'?0.845:type==='fryer'?1.22:0.95,unit.state==='washing'?0.04:0.2);position.y+=index*0.028;
+        // A finished plate stays at its original cover until a busser
+        // lifts it. Re-use the seat on a freshly loaded departure too.
+        if (unit.state === 'dirty' && type === 'table') {
+          const previous = wareProps.get(unit.id);
+          const diner = game.guests.find(g => g.tableId === locationId && g.state === 'leaving');
+          const seat = findObject(diner?.seatId);
+          if (previous?.parent === parent) position.copy(previous.position);
+          else if (seat) placeSetting(seat, parent.userData.data, position)
+            .applyAxisAngle(THREE.Object3D.DEFAULT_UP, -parent.rotation.y);
+          scale = 0.9;
+        }
         if (order?.state === 'ready') recipeId = order.recipeId;
         if (order) scale = 0.9;
       }

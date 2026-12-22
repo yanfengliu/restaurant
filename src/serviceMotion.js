@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from 'three';
+import { MathUtils, Quaternion, Vector3 } from 'three';
 
 const { smoothstep: smooth, clamp } = MathUtils;
 const angleGap = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -68,6 +68,26 @@ export function mealCycle(guest) {
   const completed = Math.min(cycles, Math.floor(guest.timer / interval));
   const portion = Math.ceil(3 * (cycles - completed) / cycles);
   return { interval, portion };
+}
+
+const facingDiner = new Quaternion(0, 1, 0, 0);
+const centre = new Vector3(), held = new Vector3();
+
+// The loose part lives in the world layer so the plate can stay batched.
+// Table ownership begins before the diner has finished withdrawing their
+// hands. Keep the bun centred on its ceramic base until the actual lift.
+export function placeSandwich(meal, plate, diner) {
+  const { bite, sandwich } = diner.userData.motion;
+  meal.quaternion.copy(diner.quaternion).multiply(facingDiner);
+  const scale = meal.scale.x;
+  const middle = meal.geometry.boundingBox.getCenter(centre);
+  plate.getWorldPosition(meal.position);
+  meal.position.y += middle.y * scale;
+  if (bite > 0 && sandwich) {
+    diner.localToWorld(held.copy(sandwich));
+    meal.position.lerp(held, smooth(bite, 0, 0.08));
+  }
+  meal.position.sub(middle.multiplyScalar(scale).applyQuaternion(meal.quaternion));
 }
 
 export function servicePlan(game, actor, findObject, findWare) {

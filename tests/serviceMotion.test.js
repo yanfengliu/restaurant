@@ -79,7 +79,14 @@ function trace(rate) {
         const up = new Vector3(0, 1, 0).transformDirection(u.carried.matrixWorld);
         assert.ok(up.y > 0.99999);
         const palm = u.palms.R.clone().applyMatrix4(u.bones.handR.matrixWorld);
-        assert.ok(palm.add(new Vector3(0, 0.026, 0)).distanceTo(plate) < 0.00001);
+        const grip = palm.sub(plate);
+        if (u.motion.rim < 1e-5) assert.ok(grip.distanceTo(new Vector3(0, -0.026, 0)) < 0.00001);
+        if (clock >= 22.933 || clock < 20.3) {
+          // A 177 mm ceramic plate, scaled to 90%. The support point
+          // moves out to the lip and clears the table or pass by 2 cm.
+          assert.ok(Math.abs(Math.hypot(grip.x, grip.z) - 0.159) < 0.005);
+          assert.ok(grip.y > 0.02 && grip.y < 0.03);
+        }
         if (clock > 21 && clock < 22.4) {
           const left = u.palms.L.clone().applyMatrix4(u.bones.handL.matrixWorld);
           const rim = left.clone().sub(plate);
