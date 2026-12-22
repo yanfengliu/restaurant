@@ -1,4 +1,5 @@
-// node scripts/replay.mjs [--stills-only | --study]
+// node scripts/replay.mjs [--stills-only | --study | --real-time]
+// Movies use fixed browser time by default. --real-time records the live display.
 // Optional tooling: Playwright and its FFmpeg installation. PLAYWRIGHT_PATH may
 // point to index.mjs. CHROME_PATH and FFMPEG_PATH may specify local executables.
 import assert from 'node:assert/strict';
@@ -12,7 +13,8 @@ import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { createGame, deserialize, dispatch, serialize, tick } from '../src/engine.js';
 
-const { values } = parseArgs({ options: { 'stills-only': { type: 'boolean' }, study: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { 'stills-only': { type: 'boolean' }, study: { type: 'boolean' }, 'real-time': { type: 'boolean' } } });
+assert.ok(Object.values(values).filter(Boolean).length <= 1, 'Choose a single replay mode');
 const { chromium } = await import(process.env.PLAYWRIGHT_PATH
   ? pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href : 'playwright');
 const root = resolve(import.meta.dirname, '..');
@@ -272,9 +274,9 @@ function encoder() {
 
 // Capture the entire composited viewport, including the normal HUD. Sample
 // swap timestamps before encoding to avoid a synthetic freeze at the end.
-async function film(name) {
+async function liveFilm(name) {
   const { page, view } = await open(name, false);
-  const file = name + '.webm', path = join(out, file), phases = [];
+  const phases = [];
   const fps = 30, quality = 94, frames = Array((end - start) * fps);
   const cdp = await page.context().newCDPSession(page);
   const now = () => page.evaluate(() => (performance.timeOrigin + performance.now()) / 1000);
@@ -306,6 +308,49 @@ async function film(name) {
     if (frames[i]) { last = frames[i]; misses = 0; }
     else { assert.ok(++misses <= 4, 'Gap in screen capture'); frames[i] = last; }
   }
+  await encodeFilm(name, view, phases, frames, fps, quality, captured, 'real time', elapsed);
+}
+
+// Sample the real composited game, including its HUD, once per video frame.
+// Round each interval midpoint to the nearest 16 ms animation frame. The
+// browser is paused between samples, so slow readback cannot skip a pose.
+async function fixedFilm(name) {
+  const { page, view } = await open(name, true);
+  const cdp = await page.context().newCDPSession(page);
+  const fps = 30, quality = 94, frames = [], phases = [], unique = new Set();
+  let advanced = 0;
+  async function advance(target) {
+    assert.ok(target > advanced);
+    await page.clock.runFor(target - advanced);
+    advanced = target;
+    const next = times[phases.length];
+    if (start + advanced / 1000 >= next) {
+      phases.push(verify(await state(page), next, phases.at(-1)?.plate));
+    }
+  }
+  try {
+    await page.keyboard.press('Space');
+    for (let i = 0; i < (end - start) * fps; i++) {
+      const target = 16 * Math.round((i + 0.5) * 1000 / (16 * fps));
+      await advance(target);
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, fromSurface: true });
+      const frame = Buffer.from(data, 'base64');
+      const digest = hash(frame);
+      assert.ok(!unique.has(digest), name + ' repeated source frame ' + i);
+      unique.add(digest);
+      frames.push(frame);
+    }
+    await advance((end - start) * 1000);
+    assert.deepEqual(phases.map(p => p.time), times);
+  } finally {
+    await page.close();
+  }
+  await encodeFilm(name, view, phases, frames, fps, quality, frames.length, 'fixed browser time, nearest 16 ms frame to each interval midpoint', advanced / 1000);
+}
+
+async function encodeFilm(name, view, phases, frames, fps, quality, captured, clock, elapsed) {
+  const file = name + '.webm', path = join(out, file);
+  assert.equal(frames.length, (end - start) * fps);
   execFileSync(encoder(), ['-nostdin', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps),
     '-c:v', 'mjpeg', '-i', 'pipe:0', '-an', '-c:v', 'libvpx', '-deadline', 'good', '-speed', '4',
     '-threads', '4', '-b:v', '10M', '-crf', '10', '-g', '30', path],
@@ -313,8 +358,8 @@ async function film(name) {
   const bytes = readFileSync(path);
   const duration = await inspect(bytes, true);
   report.films.push({ file, ...view, phases, duration, sha256: hash(bytes), fps, quality, captured,
-    repeated: frames.length - captured, clock: 'real time', elapsed });
-  console.log(file, duration, 'seconds, normal speed');
+    repeated: frames.length - captured, clock, elapsed });
+  console.log(file, duration, 'seconds, normal speed,', captured, 'captured intervals');
 }
 
 // Isolate the worktop, one setting, the active cooker and their operators.
@@ -401,6 +446,7 @@ try {
     report.study = { lunch, late };
   } else {
     for (const name of Object.keys(shots)) await stills(name);
+    const film = values['real-time'] ? liveFilm : fixedFilm;
     if (!values['stills-only']) for (const name of ['room', 'pass']) await film(name);
   }
   assert.equal(errors.length, 0, errors.join('\n'));
