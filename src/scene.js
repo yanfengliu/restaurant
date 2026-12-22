@@ -574,10 +574,15 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         u.plan.dish = target.location;
         u.plan.rack = target.rack;
       }
-      if (u.plan.seat && (u.plan.seated || u.data.state === 'arriving' ||
-        (u.data.timer < 1 && !u.data.toiletReached))) {
+      if (u.plan.seat) {
+        // Finish pushing the chair in before restoring a player's custom
+        // angle. Another booking can start while this guest is still leaving.
         const { fx, fz } = u.plan.seat;
-        occupied.set(u.data.seatId, { yaw: Math.atan2(fx, fz), owner: u });
+        const priority = u.plan.seated ? 3 : u.data.state === 'arriving' ? 1
+          : u.data.timer < 1.5 && !u.data.toiletReached ? 2 : 0;
+        if (priority > (occupied.get(u.data.seatId)?.priority || 0)) {
+          occupied.set(u.data.seatId, { yaw: Math.atan2(fx, fz), owner: u, priority });
+        }
       }
     }
     // Chairs can be built at any angle. Turn a reserved chair toward its

@@ -315,3 +315,7 @@ The detailed face, eyelids, clothing and hair are original surfaces constructed 
 ### Reading at the table
 
 [Barwa's menu placemat sizes](https://www.barwaprint.eu/menu-placemat-44/) include A4 and A3. [Karaca's paper placemat description](https://www.karacaprint.com/en/products/paper-placemats/) places print around the dish. The printed examples could not be inspected in the reference viewer. I chose an original 292 by 214 mm card, two stiff 2.4 mm leaves around a score, an ivory price list and a dark green citrus cover. Its dimensions let the hands get around the outside edges while keeping the foot of a dinner plate on the card. The lettering, citrus, illustration and typography layout are drawn locally with the browser's system fonts. The recipe names and prices come from the current service.
+
+### Getting out of the chair
+
+The [sit-to-stand study of 30 healthy adults, sections 3 and 4](https://pmc.ncbi.nlm.nih.gov/articles/PMC8183776/pdf/#page=4) reports an initial forward shift before contact breaks at 18% of the motion and the end of forward trunk flexion near 44%. I could read the paper but could not inspect its figures. In the game the shoulders lead, the hips lift after 65 ms and forward flexion peaks at 160 ms within a compressed 371 ms rise. Sitting uses a separate, slower easing curve. These are authored timings, with strikes and contact checked against the original chair. This animation does not simulate muscle forces or pressure on the cushion.

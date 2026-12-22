@@ -365,8 +365,12 @@ function serviceArms(group, heading, forward, distance, service) {
         .addScaledVector(side === 'L' ? left : right, 0.009 + free * 0.16);
       reach(group, side, weight, group.worldToLocal(centre), normal.negate(), leg);
     }
-  } else if (m.seated > 0.001) {
-    const edge = Math.max(0.35, distance - 0.43);
+  } else if (m.seated > 0.001 || service?.rising) {
+    // On standing the chair slides back before the hands release. Keep
+    // controlling the wrists until the fingertips are beyond the oak.
+    const rising = service?.rising;
+    const brace = rising ? 1 - smooth(progress, 0.114, 0.435) : m.seated;
+    const edge = Math.max(0.35, distance - 0.43 - (rising ? service.chairSlide : 0));
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
     const palmRight = new THREE.Vector3(0.25, 0.868, edge);
     let recover = 0;
@@ -420,16 +424,37 @@ function serviceArms(group, heading, forward, distance, service) {
         }
       }
     }
-    const slide = smooth(service?.chairSlide || 0, 0, 0.116);
-    const tuck = Math.max(active === 'menu' ? slide ** 0.375 : slide, 1 - smooth(m.seated, 0.82, 0.998));
-    palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
-    palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
-    if (active === 'menu') {
-      m.hold = holdMenu(weight, distance, clock, palmLeft, palmRight);
-      recover = m.hold.recover;
-    }
     const supporting = down.clone(), normal = down.clone();
     const dir = forward.clone(), offHand = forward.clone();
+    // Roll each palm towards its own thigh during the change of height.
+    // Reverse this path while settling, with hands nearer the knees.
+    const draw = rising ? smooth(progress, 0, 0.185) : 1 - smooth(m.seated, 0.51, 1);
+    if (rising) {
+      const lift = 0.034 * Math.sin(Math.PI * draw);
+      palmLeft.lerp(new THREE.Vector3(-0.315, 0.851, 0.238), draw);
+      palmRight.lerp(new THREE.Vector3(0.315, 0.851, 0.238), draw);
+      palmLeft.y += lift;
+      palmRight.y += lift;
+    } else {
+      const slide = smooth(service?.chairSlide || 0, 0, 0.116);
+      const tuck = Math.max(active === 'menu' ? slide ** 0.375 : slide, 1 - smooth(m.seated, 0.82, 0.998));
+      palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
+      palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
+      palmLeft.y -= 0.068 * draw;
+      palmRight.y -= 0.068 * draw;
+      if (active === 'menu') {
+        m.hold = holdMenu(weight, distance, clock, palmLeft, palmRight);
+        recover = m.hold.recover;
+      }
+    }
+    if (draw) {
+      const pitch = (rising ? -0.36 : 0.64) * draw, roll = (rising ? Math.PI / 2 : 1.44) * draw;
+      offHand.applyAxisAngle(right, pitch);
+      dir.applyAxisAngle(right, pitch);
+      supporting.applyAxisAngle(forward, roll).applyAxisAngle(right, pitch);
+      normal.applyAxisAngle(forward, -roll).applyAxisAngle(right, pitch);
+      m.elbows = (rising ? 0.171 : 0.066) * draw;
+    }
     const grip = m.hold;
     // Clear the oak with the full sleeve before the hands close. Relax
     // the elbows as the forearms rise, keeping the palm anchors fixed.
@@ -444,7 +469,7 @@ function serviceArms(group, heading, forward, distance, service) {
       m.elbows = flare + grip.left.elbow * reach * (0.7 + 0.3 * grip.lift);
     }
     if (recover) supporting.applyAxisAngle(right, -recover);
-    reach(group, 'L', m.seated, palmLeft, supporting, offHand, 'table');
+    reach(group, 'L', brace, palmLeft, supporting, offHand, 'table');
     if (grip) m.elbows = flare + grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
     if (m.fork) {
       m.elbows = 0.42 * m.fork.take * (1 - smooth(m.fork.hold, 0, 0.6));
@@ -452,13 +477,23 @@ function serviceArms(group, heading, forward, distance, service) {
       dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
     }
     if (recover) normal.applyAxisAngle(right, -recover);
-    reach(group, 'R', m.seated, palmRight, normal, dir, 'table');
+    reach(group, 'R', brace, palmRight, normal, dir, 'table');
   }
   if (service?.chairGrip) {
     const grip = service.chairGrip;
-    const target = group.worldToLocal(new THREE.Vector3(grip.x, group.position.y + 0.968, grip.z));
-    const amount = grip.weight * (1 - smooth(Math.hypot(target.x, target.z), 0.48, 0.678));
-    reach(group, grip.side, amount, target, down, grip.side === 'L' ? right : left);
+    // Lift over the crown before wrapping the fingertips down its front.
+    // Keep the elbow outside the ribs as the post moves under the hand.
+    const sign = grip.side === 'L' ? -1 : 1;
+    const target = group.worldToLocal(new THREE.Vector3(grip.x, group.position.y + 0.98836, grip.z));
+    const normal = new THREE.Vector3(0.176 * sign, -0.978, -0.108).applyQuaternion(heading);
+    const direction = new THREE.Vector3(-0.107 * sign, -0.128, 0.986).applyQuaternion(heading);
+    const pulled = service.chairSlide > 0.1;
+    const clear = new THREE.Vector3(0.29 * sign, 0.98, pulled ? 0.128 : 0.18);
+    target.lerp(clear, 1 - smooth(grip.weight, 0.565, pulled ? 1 : 0.942));
+    target.y += (pulled ? 0.118 : 0.15) * Math.sin(grip.weight * Math.PI);
+    m.elbows = 0.24 + service.chairSlide * 0.53;
+    reach(group, grip.side, 1 - (1 - grip.weight) ** 2, target, normal, direction);
+    m.elbows = 0;
   }
   if (m.seated < 0.01 && weight > 0.001) {
     const stir = 5.3 * clock + 0.38 * Math.sin(4 * clock);
@@ -731,7 +766,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const blend = initial ? 1 : 1 - Math.exp(-dt * 12);
   if (service) {
     const sit = seated ? 1 : 0;
-    motion.seatingTime = initial ? sit : clamp((motion.seatingTime || 0) + dt * (sit ? 2.34 : -3.37), 0, 1);
+    motion.seatingTime = service.sit ?? (initial ? sit : clamp((motion.seatingTime || 0) + dt * (sit ? 2.34 : -3.37), 0, 1));
     motion.seated = service.benchSeat ?? smooth(motion.seatingTime, 0, 1);
   } else {
     motion.seated += ((seated ? 1 : 0) - motion.seated) * blend;
@@ -744,8 +779,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (initial || !motion.gesture || motion.actionWeight < 0.005) motion.gesture = action;
   const active = action && motion.gesture === action;
   if (motion.gesture === 'menu') {
-    motion.actionWeight = initial ? Number(Boolean(active))
-      : clamp((motion.actionWeight || 0) + (active ? 1.92 : -2.18) * dt, 0, 1);
+    motion.actionWeight = service?.menuWeight ?? Number(Boolean(active));
   } else if (motion.gesture === 'fry' || motion.gesture === 'cook') {
     // Finish a large pivot before reaching for a hot handle. Solving for a
     // target behind the shoulder can flip the arm partway through the blend.
@@ -833,7 +867,8 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   bones.root.position.z += (0.05 - 0.041 * act) * motion.seated + 0.05 * working + 0.101 * finishing + 0.137 * reachForward + 0.038 * lean - 0.089 * rackReach + 0.035 * balancing;
   bones.root.position.x += -0.061 * pour - 0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (service?.benchLean || 0) + (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  const balance = service?.balance || 0;
+  turn(bones.spine, balance + (service?.benchLean || 0) + (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.184 * finishing + 0.345 * reachForward + 0.578 * lean - 0.245 * rackReach + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
   if (!service) turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
@@ -847,7 +882,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const note = motion.gesture === 'write' ? motion.actionWeight * (0.271 - 0.12 * (reply?.attention || 0)) : 0;
     const listen = reply && !reply.server ? reply.attention : 0;
     const read = motion.gesture === 'menu' && !reply ? motion.actionWeight * 0.149 : 0;
-    turn(bones.head, 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
+    turn(bones.head, -0.48 * balance + 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
       (motion.gesture === 'sandwich' ? -0.309 : 0.078) * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read + receiving +
       0.085 * (reply?.nod || 0) - 0.365 * listen);
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
@@ -926,8 +961,9 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   if (parcel?.hold) gripL = gripR = 0.64 * parcel.hold;
   if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
   if (service?.chairGrip) {
-    if (service.chairGrip.side === 'L') gripL = 0.47 * service.chairGrip.weight;
-    else gripR = 0.47 * service.chairGrip.weight;
+    const grasp = THREE.MathUtils.lerp(relaxed, 0.467, smooth(service.chairGrip.weight, 0.15, 0.8));
+    if (service.chairGrip.side === 'L') gripL = grasp;
+    else gripR = grasp;
   }
   grasping[2] = gripL; grasping[3] = gripR;
   grasping[4] = gripArc(gripL); grasping[5] = gripArc(gripR);

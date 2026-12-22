@@ -315,15 +315,23 @@ export function approachSeat(u, step, time, reset) {
   const coming = state === 'arriving', waiting = state === 'waiting';
   const departing = state === 'leaving' || state === 'toilet';
   if (reset) {
-    u.arriving = coming;
-    u.lane = null;
-    u.exitSide = null; u.roundBusser = false;
+    // A save may start inside the pull. The route no longer holds the
+    // incoming aisle, so use the open shoulder until a new path arrives.
+    u.lane = waiting ? seat.side : null;
+    u.exitSide = null; u.backRoute = false;
+    u.leaveStanding = waiting && time < 1.46 && u.data.timer + u.data.patience <= 1.25;
   }
-  if (coming) u.arriving = true;
-  if (departing && (range > 1.22 || time > 1.2)) return step;
-  if (range > 1.22) return step;
-  if (coming && range < 1.09 && !u.lane) {
-    u.lane = Math.abs(x) > 0.48 && z > -0.5 ? Math.sign(x) : seat.side;
+  if (departing && (time > 1.34 || u.data.toiletReached)) return step;
+  if (range > (departing ? 2.1 : 1.38)) return step;
+  if (coming && !u.lane) {
+    // Use the last aisle tile even while rounding the bend leading to it.
+    const next = u.data.path?.at(-2);
+    const from = next ? sx * (next.x + 0.5 - seat.x) + sz * (next.z + 0.5 - seat.z) : x;
+    u.lane = Math.abs(from) > 0.48 ? Math.sign(from) : seat.side;
+    // If patience expires before the seated scoot could finish, pause
+    // beside the chair. Starting a pull here would strand it mid-slide.
+    const distance = Math.abs(u.data.x + 0.5 - seat.x) + Math.abs(u.data.z + 0.5 - seat.z);
+    u.leaveStanding = u.data.patience <= 1.25 + 0.25 * Math.ceil(distance / 0.45);
   }
   let side = u.lane || seat.side;
   if (departing) {
@@ -331,54 +339,86 @@ export function approachSeat(u, step, time, reset) {
     const dx = (u.data.path[0]?.x ?? u.data.x) + 0.5 - seat.x;
     const dz = (u.data.path[0]?.z ?? u.data.z) + 0.5 - seat.z;
     if (!u.exitSide) {
-      u.roundBusser = Boolean(seat.exit && sx * dx + sz * dz === 0);
+      u.backRoute = sx * dx + sz * dz === 0;
       u.exitSide = Math.sign(sx * dx + sz * dz) || seat.exit || side;
     }
     side = u.exitSide;
   }
-  const approach = coming || (waiting && u.arriving && time < 1.46);
-  const squeeze = 1 - smooth(range, 0.39, 1.15);
-  const phase = coming ? -range / 1.8 : time;
-  const lateralPhase = departing ? smooth(time, 0.165, 0.545)
-    : approach ? 1 - smooth(phase, 0.34, 0.79) : 0;
-  const aisle = side * 0.492 * lateralPhase;
+  const approach = coming || (waiting && time < 1.46);
+  const squeeze = 1 - smooth(range, 0.655, 1.365);
+  if (u.leaveStanding) {
+    const hold = 1 - smooth(range, 0.26, 1.08);
+    step.x += (seat.x + sx * u.lane * 0.564 - fx * 0.455 - step.x) * hold;
+    step.z += (seat.z + sz * u.lane * 0.564 - fz * 0.455 - step.z) * hold;
+    step.heading += angleGap(Math.atan2(fx, fz), step.heading) * (departing ? 1 - smooth(time, 0.12, 0.71) : hold);
+    step.seated = false;
+    step.service.strideAmount = 1 - 0.32 * (departing ? 1 - smooth(time, 1.12, 1.34) : squeeze);
+    step.service.chairSlide = 0;
+    step.service.clearSeat = 0.58 * hold;
+    step.service.action = '';
+    return step;
+  }
+  // The last stride finishes after the reservation turns into a wait.
+  // Keep the chair still until the hand reaches the corner of the rail.
+  const phase = coming ? 0 : time;
+  const lateralPhase = departing ? smooth(time, 0.128, 0.428)
+    : approach ? 1 - smooth(phase, 0.475, 0.813) : 0;
+  const push = departing ? smooth(time, 0.733, 0.95) : 0;
+  const aisle = side * (0.564 - (u.backRoute ? 0.078 * push : 0)) * lateralPhase;
   const yaw = Math.atan2(fx, fz);
-  // Move the seat out of the way. Put both shins in front of its leading
-  // edge before dropping weight onto the cushion, then tuck both back in.
-  const pull = departing ? smooth(time, 0, 0.228) * (1 - smooth(time, 0.49, 0.89))
-    : approach ? smooth(phase, -0.17, 0.22) * (1 - smooth(phase, 1.035, 1.445)) : 0;
-  const stand = departing ? smooth(time, 0, 0.28) : approach ? 1 - smooth(phase, 0.73, 1.145) : 0;
+  // Grip the post to draw the chair out, then step round the front.
+  // The hips take over for the seated scoot and reverse it on standing.
+  const pull = departing ? smooth(time, 0.025, 0.249) * (1 - push)
+    : approach ? smooth(phase, 0.06, 0.267) * (1 - smooth(phase, 1.035, 1.445)) : 0;
+  const stand = departing ? smooth(time, 0.025, 0.317) : approach ? 1 - smooth(phase, 0.73, 1.145) : 0;
   const slide = 0.197 * pull;
   const offset = chairInset + 0.324 * stand - slide;
-  const bend = 1 - smooth(range, 0.245, 0.925);
-  // When taking the long way around a busser, start moving back once
-  // the chair finishes sliding out. Leave time to rejoin the aisle.
-  const lead = u.roundBusser ? 0.455 - 0.228 : 0;
-  const lane = departing ? 1 - smooth(time + lead, 0.455, 0.936) : squeeze;
-  // A route back out through the same gap must keep its lateral
-  // clearance until the body passes the rear stile, even at a slow turn.
-  const clear = departing && z < 0 ? 1 - smooth(time + lead, 0.81, 1.123) : lane;
-  const lateral = x + (aisle - x) * clear;
-  const forward = departing ? z + (offset - z) * lane : z + offset * bend;
+  const reach = departing ? smooth(time, 0.336, 0.642)
+    : approach ? 1 - smooth(phase, 0.267, 0.525) : 0;
+  const corner = departing ? -0.45 + 0.01 * pull : -0.365 - 0.075 * pull - 0.065 * smooth(range, 0.28, 0.8);
+  const stance = offset + (corner - offset) * reach;
+  const lane = departing ? 1 - smooth(time, 1.001, 1.27) : squeeze;
+  // Leave the corner through the open side before turning into traffic.
+  const clear = departing ? 1 - smooth(time, 1.045, 1.33) : lane;
+  const lateral = x + (aisle - x) * (u.backRoute ? clear : lane);
+  const forward = z + (stance - z) * (u.backRoute ? lane : clear);
   step.x = seat.x + sx * lateral + fx * forward + u.stride.offsetX * (1 - lane);
   step.z = seat.z + sz * lateral + fz * forward + u.stride.offsetZ * (1 - lane);
-  const align = departing ? 1 - smooth(time, 0.33, 0.77) : squeeze;
+  const align = departing ? 1 - smooth(time, 1.013, 1.3) : squeeze;
   step.heading += angleGap(yaw, step.heading) * align;
   const sitting = step.seated && (!approach || time >= 0.73);
   if (!sitting || (approach && phase < 1.20)) step.service.action = '';
   step.seated = sitting;
   step.tableDistance = 1 - chairInset + slide;
   step.service.chairSlide = slide;
+  // Keep the hips on the same clock as the seat, even when paused,
+  // reloading a fractional step or advancing a frame at a time.
+  if (approach) {
+    step.service.sit = clamp((phase - 0.73) * 2.34, 0, 1);
+    step.service.balance = 0.365 * smooth(phase, 0.652, 0.892) * (1 - smooth(phase, 0.892, 1.259));
+  }
+  if (departing) {
+    // Transfer weight forwards before the hips leave the cushion. Flexion
+    // peaks early in the rise, then the shoulders come back over the feet.
+    step.service.balance = 0.313 * smooth(time, 0, 0.16) * (1 - smooth(time, 0.16, 0.393));
+    step.service.sit = clamp(1 - (time - 0.065) * 3.27, 0, 1);
+    step.service.rising = time < 0.435;
+  }
+  // Plant the inside foot clear of the rear leg while pushing the rail.
+  const plant = departing ? smooth(time, 0.65, 0.795) * (1 - smooth(time, 0.91, 1.09)) : 0;
+  if (departing || approach) step.service.strideAmount = 1 - 0.22 * lane - 0.61 * plant;
   step.service.clearSeat = departing ? 1 - smooth(time, 0.31, 0.51)
     : approach ? smooth(phase, 0.157, 0.43) * (1 - smooth(phase, 0.75, 1.0)) : 0;
-  if ((approach && phase > -0.46 && phase < 0.31) || (departing && time + lead > 0.34 && time + lead < 1)) {
-    const z = chairInset - slide - 0.19;
+  const grasp = departing ? smooth(time, 0.447, 0.733) * (1 - smooth(time, 0.95, 1.27))
+    : approach ? (1 - smooth(range, 0.35, 0.8)) * (1 - smooth(phase, 0.267, 0.54)) : 0;
+  if (grasp) {
+    // Palm centre sits 25 mm inboard and 57 mm behind the rounded
+    // post at (+/-0.238, 0.936, -0.19), thumb on the aisle face.
+    const z = chairInset - slide - 0.24657;
     step.service.chairGrip = {
-      x: seat.x + fx * z + sx * side * 0.238,
-      z: seat.z + fz * z + sz * side * 0.238,
-      side: side > 0 ? 'L' : 'R',
-      weight: departing ? smooth(time + lead, 0.34, 0.53) * (1 - smooth(time + lead, 0.79, 0.976))
-        : smooth(phase, -0.46, -0.135) * (1 - smooth(phase, 0.07, 0.31)),
+      x: seat.x + fx * z + sx * side * 0.21286,
+      z: seat.z + fz * z + sz * side * 0.21286,
+      side: side > 0 ? 'L' : 'R', weight: grasp,
     };
   }
   if (waiting && approach) step.moving = time < 0.73;
@@ -401,12 +441,20 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   const progress = data.timer + fraction;
   // A server can raise the pad during the final step toward the table.
   let action = resting || plan.action === 'write' ? plan.action : '';
-  // A long wait or a rejected order can lead straight into a stand.
-  // Leave time to put the card down, or skip pickup on a short visit.
+  // A short visit may end before the guest can even get the card up.
+  // Let each reader finish in their own time. Commit to putting the card
+  // down once a waiter takes the order, including a canceled exchange.
+  let menuWeight;
   if (action === 'menu') {
-    const order = plan.exchange ? 1.5 - plan.exchange.timer : Infinity;
-    const remaining = Math.min(data.patience ?? Infinity, order) - fraction;
-    if (remaining < (u.motion?.gesture === 'menu' ? 0.49 : 0.95)) action = '';
+    const end = plan.exchange ? data.timer + 1.5 - plan.exchange.timer : Infinity;
+    const patience = data.timer + (data.patience ?? Infinity);
+    const attention = 5.72 + 0.82 * Math.sin(u.seed ?? 0);
+    u.readUntil = Math.min(end, patience, attention, reset ? Infinity : u.readUntil ?? Infinity);
+    const until = u.readUntil - progress;
+    menuWeight = u.readUntil < 2.15 ? 0 : clamp(Math.min((progress - 1.2) * 1.92, 1 + (until - 0.49) * 2.18), 0, 1);
+    if (!menuWeight) action = '';
+  } else if (reset || data.state !== 'waiting') {
+    u.readUntil = undefined;
   }
   const conversation = plan.exchange && exchange(plan.exchange.timer + fraction, Boolean(data.role));
   const sink = plan.look?.type === 'sink' && Boolean(plan.dish);
@@ -485,7 +533,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: (s.moving || (s.inTransit && (passX !== 0 || passZ !== 0))) && !seated,
-    service: { clock, progress, gaze, conversation,
+    service: { clock, progress, gaze, conversation, menuWeight,
       // Arrival already credits the first fixed step. Begin the guest's
       // withdrawal at the same instant as the server starts leaning in.
       receiving: action === 'accept' ? Math.max(0, plan.waiter.timer - 0.25 + fraction) : undefined,
