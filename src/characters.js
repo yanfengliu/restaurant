@@ -69,10 +69,10 @@ function grasp(outfit, side) {
   return new THREE.BufferAttribute(delta, 3);
 }
 
-export function createCharacter(data, isStaff = true) {
+export function createCharacter(data, isStaff = true, detail = false) {
   const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
   const seed = [...String(data.name || data.id || 'Guest')].reduce((sum, c) => sum + c.charCodeAt(0), 0);
-  const outfit = dressCharacter(template, data, isStaff);
+  const outfit = dressCharacter(template, data, isStaff, detail);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(outfit.positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(outfit.normals, 3));

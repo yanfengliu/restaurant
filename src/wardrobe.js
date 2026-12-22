@@ -273,7 +273,7 @@ function tailor(template, style) {
     finishData.push(c === style.skin ? 0.6 : c === style.shoe ? 0.48 : 0.85, 0, fibre);
   }
 
-  const shoulders = [], locks = [], cheeks = [];
+  const shoulders = [], locks = [], wisps = [], cheeks = [];
   function vertex(x, y, z, c, joint = 'head', eyelid = 0, motion, detail = 0, polish = rough) {
     const index = positions.length / 3;
     if (scalp) {
@@ -283,7 +283,8 @@ function tailor(template, style) {
     positions.push(x / 1000, y / 1000, z / 1000);
     colors.push(c.r, c.g, c.b);
     normals.push(0, 0, 0);
-    blink.push(0, eyelid, 0);
+    if (Array.isArray(eyelid)) blink.push(0, eyelid[0] / 1000, eyelid[1] / 1000);
+    else blink.push(0, eyelid, 0);
     if (motion) jaw.push(motion[0] / 1000, motion[1] / 1000, motion[2] / 1000);
     else jaw.push(0, 0, 0);
     const arm = joint === 'sleeve' && y < (style.longSleeve ? 850 : 1122);
@@ -296,6 +297,8 @@ function tailor(template, style) {
       a = 'head'; cheeks.push(index);
     } else if (joint === 'lock') {
       a = 'head'; locks.push(index);
+    } else if (joint === 'wisp') {
+      a = 'head'; wisps.push(index);
     } else if (joint === 'throat') {
       a = 'neck'; b = 'head'; w = blend(1432, 1498, y);
     } else if (joint === 'trunk') {
@@ -412,11 +415,14 @@ function tailor(template, style) {
       a.fromArray(normals, i).lerp(b, 0.86 * t).normalize().toArray(normals, i);
     }
     // Soften the join between narrow curls and the underlying crown.
-    for (const index of locks) {
-      const i = 3 * index;
-      b.fromArray(positions, i);
-      b.y -= 1.62;
-      a.fromArray(normals, i).lerp(b.normalize(), 0.29).normalize().toArray(normals, i);
+    for (const group of [locks, wisps]) {
+      const softness = group === locks ? 0.29 : 0.62;
+      for (const index of group) {
+        const i = 3 * index;
+        b.fromArray(positions, i);
+        b.y -= 1.62;
+        a.fromArray(normals, i).lerp(b.normalize(), softness).normalize().toArray(normals, i);
+      }
     }
     mesh.jaw = new Float32Array(jaw);
     mesh.finish = new Float32Array(finishData);
@@ -437,7 +443,7 @@ function mandible(x, y, z) {
   return [1.29 * side * fall, -(10 + 4.6 * chin) * fall, -4.8 * fall];
 }
 
-function sculptFace(model, look) {
+function sculptFace(model, look, detail) {
   const { surface, oval, strand, roughness } = model;
   const { skin, hair, style, chef, beard, glasses, earrings, broad, expression, iris, freckles, mature } = look;
   const gentle = earrings && !chef;
@@ -447,6 +453,7 @@ function sculptFace(model, look) {
   const spacing = [31.1, 30.5, 32.6, 31.5][expression] + 1.11 * broad;
   const width = [15.7, 15.5, 15.1, 15.6][expression] + (gentle ? 0.36 : 0);
   const jaw = (beard ? 5 : gentle ? -2.1 : 0) + 3.6 * broad;
+  if (detail) return portrait(model, look, { eyes, spacing, width, jaw, gentle, brow });
   const neck = [[1411, 85], [1432, 79], [1446, 68], [1458, 53], [1478, 47], [1503, 51.5], [1532, 56]];
   surface(neck.length, 14, (i, u) => {
     const [y, w] = neck[i], a = u * tau;
@@ -577,6 +584,359 @@ function sculptFace(model, look) {
   sculptMouth(surface, { skin, shadow, expression, gentle, beard });
 }
 
+// The close camera sees the underside of a diner's jaw. Carry the rings
+// from the neck, over the chin, through both lips and up to the crown.
+// The columns around the smile converge at its corners, opening onto
+// the teeth as the jaw turns. All distances here are in bind millimetres.
+function portrait(model, look, face) {
+  const { surface, oval, strand, roughness } = model;
+  const { skin, hair, broad, beard, style, expression, mature, chef, glasses, freckles, earrings } = look;
+  const { jaw, gentle, eyes, spacing, brow } = face;
+  const flush = skin.clone().multiply(new Color(1.21, 0.67, 0.64));
+  const shadeSkin = shade(skin, 0.64);
+  const lip = tint(shade(flush, 0.76), new Color('#b73c39'), gentle ? 0.49 : 0.21);
+  const seam = tint(ink, new Color('#661c1f'), 0.33);
+  const teeth = new Color('#ecdecd');
+  const width = [30.1, 27.1, 28.7, 30.8][expression] + (beard ? 1.4 : 0);
+  const lift = [6.4, 4.8, 5.6, 7.1][expression] + (gentle ? 0.76 : 0);
+  const gap = [1.2, 0.56, 0.78, 1.78][expression] + (gentle ? 0.59 : 0);
+  // Height, projection, opening offsets, lip colour and finish.
+  const lips = [
+    [-14.5, 98.5, -13.84, -4.3, shade(skin, 0.84)],
+    [-11.2, 99.8, -14.68, -3.35, shade(skin, 0.76)],
+    [-9.1, 102.4, -15.28, -2.85, tint(skin, lip, 0.27)],
+    [-8.4, 104.7, -15.53, -2.39, tint(lip, skin, 0.25), 0.46],
+    [-6.3, 107.9, -15.47, -1.87, lip, 0.39],
+    [-4.2, 109.2, -15.4, -1.67, tint(lip, skin, 0.17), 0.32],
+    [-2.42, 108.8, -15.29, -1.13, lip, 0.38],
+    [-gap, 106.6, -14.95, -1.06, shade(lip, 0.47)],
+    [-gap + 0.18, 104.2, -14.66, -0.67, seam],
+    [-gap + 0.29, 100.4, -12.32, 0, shade(lip, 0.54)],
+    [-gap + 0.38, 96.7, -8.6, 0, seam],
+    [-0.06, 96.4, -5.67, 0, seam],
+    [0.13, 103.9, -4.78, 0, shade(teeth, 0.71)],
+    [gap + 0.72, 104.4, 0.87, 0, teeth],
+    [gap, 106.4, 0.98, 0.12, seam],
+    [gap + 0.43, 107.5, 1.24, 0.41, shade(lip, 0.68), 0.47],
+    [gap + 1.69, 109.2, 1.22, 0.58, shade(lip, 0.84), 0.45],
+    [gap + 3.68, 110.1, 0.96, 0.39, lip, 0.42],
+    [gap + 5.6, 108.9, 0.51, 0.17, tint(lip, skin, 0.14), 0.47],
+    [gap + 6.16, 108.1, 0.17, 0.07, tint(skin, lip, 0.23)],
+    [gap + 7.03, 106.8, 0, 0, skin],
+    [13.3, 104.8, -0.54, -0.12, skin],
+  ];
+  function mouth(i, d) {
+    const [h, z, drop, retract, c, rough = 0.55] = lips[i];
+    const t = 1 - 0.955 * d * d;
+    const bow = gaussian((abs(d) - 0.23) / 0.18) - gaussian(d / 0.19);
+    const curve = (i >= 17 && i <= 20 ? 0.92 : i === 16 ? 0.51 : i === 6 ? -0.34 : 0) * bow;
+    const curl = lift * d * d + (expression === 1 ? -0.83 : 0.67) * d;
+    const edge = Math.round(d * 12) % 3 === 0;
+    const y = 1539.2 + curl + (h + curve + (i === 12 && edge ? 0.29 : 0)) * t;
+    const corner = 96.5 - (width - 28) * 0.43 + broad * 0.31;
+    const motion = [-2.42 * d, drop * t - 4.4 * d * d, retract * t - 0.92 * d * d];
+    const tooth = i === 12 || i === 13;
+    const contact = tooth ? (edge ? 0.12 : 0.056) + 0.82 * d * d : (i < 3 || i > 18 ? 0.33 : 0.69) * d ** 4;
+    return [d * width, y, corner + (z - corner) * t, tint(c, seam, contact), 'head', 0, motion, 0, rough];
+  }
+
+  // Height, temple radius, front and rear depth, rise below the ears,
+  // nose projection. The gradual rise turns an ellipse into a jaw angle.
+  const neck = [
+    [1410, 80, 77, 80], [1424, 76, 72, 74], [1436, 72, 68, 70], [1445, 69, 65.6, 67],
+    [1450, 64, 58, 62], [1458, 55, 49, 56], [1467, 50, 44, 53], [1477, 48, 43, 53],
+    [1483, 47.6, 45, 53.4, 2], [1489, 48, 49.5, 54, 5], [1494, 49, 55, 55.2, 10],
+    [1496, 50, 58, 58, 14], [1495, 52, 68, 60, 21], [1493, 53.5, 78, 63, 28],
+    [1493, 55, 86, 65, 32], [1495, 57, 92, 69, 34], [1499, 59, 96, 74, 34],
+    [1504, 60.5, 99, 77, 33], [1509, 61.1, 100, 80, 31], [1514, 62, 99.2, 82, 29],
+    [1519, 62.9, 97.4, 83, 26], [1522, 63.7, 97.3, 84, 25],
+  ];
+  const profile = [
+    ...neck,
+    ...lips.map((_, i) => {
+      const t = i / (lips.length - 1);
+      return [1525 + 27.5 * t, 64.4 + 4.7 * t, 98.5 + 5.8 * t, 84.7 + 7.3 * t, 23.5 - 15.1 * t];
+    }),
+    [1556, 70.1, 104.3, 92.4, 7, 0.5], [1560, 71, 103.8, 93, 5, 2.1],
+    [1562, 71.5, 103, 93.5, 4, 5.9], [1564, 72, 102.6, 94, 3.5, 10.6],
+    [1566, 72.6, 102.5, 94.5, 2.9, 16.2], [1568, 73.2, 102.7, 95, 2.3, 21.4],
+    [1570, 73.8, 102.7, 95.5, 1.8, 24.2], [1573, 74.9, 102.8, 96, 1, 25.4],
+    [1576, 75.9, 102.8, 96.6, 0.5, 24.8], [1579, 76.8, 102.9, 97.1, 0, 22.9],
+    [1583, 77.9, 103.1, 97.7, 0, 19.8], [1587, 78.8, 103.3, 98.5, 0, 16.8],
+    ...Array.from({ length: 17 }, (_, i) => {
+      const y = 1591 + 2 * i;
+      const w = 79.1 - 1.34 * blend(1595, 1612, y) + 0.62 * blend(1614, 1624, y);
+      return [y, w, 103.6 + 0.5 * blend(1591, 1623, y), 99.3 + 3.9 * blend(1587, 1623, y), 0, 3.9 + 0.012 * (1620 - y) ** 2];
+    }),
+    [1627, 78.9, 104.5, 103.2, 0, 3.3],
+    [1632, 79.2, 104.6, 102.9, 0, 2.1], [1639, 79.6, 104.3, 102.4, 0, 0.82],
+    [1648, 79.5, 103.4, 101.8], [1660, 78.6, 101, 100.3], [1675, 75.4, 96, 97.7],
+    [1689, 69.8, 88, 91.5], [1701, 61, 77, 82], [1711, 51, 64, 70],
+    [1719, 39, 49, 54], [1725, 25, 31, 34], [1729, 0, 0, 0],
+  ];
+  const bridge = (gentle ? 0.88 : 1.02) + 0.036 * broad + 0.021 * expression;
+  const faceWidth = [0.013, -0.024, 0.025, -0.013][expression];
+  const root = tint(brow, shadeSkin, 0.12);
+  const eye = eyelids(look, face);
+  const marks = [], brows = [[], []], whiskers = [];
+  surface(profile.length, 68, (i, u) => {
+    const [level, radius, front, back, rise = 0, ridge = 0] = profile[i];
+    if (!radius && u) return null;
+    const j = Math.round(68 * Math.min(u, 1 - u)), s = u <= 0.5 ? 1 : -1;
+    const lipRow = i - neck.length;
+    const atMouth = lipRow >= 0 && lipRow < lips.length;
+    const w = radius * (1 + 0.014 * broad + faceWidth * blend(1495, 1583, level)) +
+      0.68 * jaw * gaussian((level - 1535) / 33);
+    // Concentrate the vertical loops around the nose and the mouth.
+    let a = j <= 10 ? 0.026 * j : j <= 21 ? 0.26 + 0.049 * (j - 10) :
+      j <= 27 ? [0.874, 0.962, 1.069, 1.201, 1.366, PI / 2][j - 22] : PI / 2 + (j - 27) * PI / 14;
+    if (j < 21 && level < 1573) {
+      const corner = Math.asin(width / w);
+      const align = j < 12 ? Math.asin(j * width / (12 * w)) : corner + (0.799 - corner) * (j - 12) / 9;
+      a += (align - a) * blend(1486, 1520, level) * (1 - blend(1553, 1573, level));
+    }
+    if (j < 24 && level > 1579 && level < 1639) {
+      const inner = spacing - face.width, outer = spacing + face.width;
+      const align = j < 6 ? inner * j / 6 : j <= 20 ? spacing + face.width * (j - 13) / 7 :
+        outer + (w * sin(1.069) - outer) * (j - 20) / 4;
+      a += (Math.asin(align / w) - a) * blend(1579, 1591, level) * (1 - blend(1623, 1639, level));
+    }
+    const side = sin(a), f = cos(a);
+    const angle = 1 - Math.max(0, f) ** 1.36;
+    let y = level + rise * angle;
+    const join = blend(0, 4, lipRow) * (1 - blend(17, 21, lipRow));
+    if (atMouth && j > 12 && j < 16) {
+      const corner = 1539.2 + lift + (expression === 1 ? -0.83 : 0.67) * s;
+      y += (corner - y) * (1 - blend(11, 16, j)) * join;
+    }
+    const turn = blend(0.54, 1.12, a) * blend(1495, 1516, y) * (1 - blend(1575, 1591, y));
+    const angleWidth = 47.6 + 31.8 * blend(1494, 1586, y) + broad * 1.32 +
+      0.63 * jaw * gaussian((y - 1548) / 26);
+    const x = s * side * (w + turn * (angleWidth - w)), dx = abs(x);
+    const tendon = gaussian((side - 0.75 + (1475 - y) * 0.004) / 0.147, (y - 1474) / 35);
+    const throat = gaussian(dx / 12, (y - 1465) / 11);
+    const round = 0.13 + 0.135 * blend(1492, 1574, level);
+    const flank = blend(8, 42, dx) * blend(1495, 1526, level) * (1 - blend(1570, 1600, level));
+    const plane = front + (103.2 - front - 0.079 * Math.max(0, 1560 - level)) * flank;
+    const nape = y < 1494 || y >= 1623 ? back : 54 + 44.5 * blend(1495, 1589, y) + 4.7 * blend(1581, 1623, y);
+    const z = f * (f > 0 ? plane * (1 + round * side * side) : nape) + 0.27 * (y - level - rise * angle);
+    const neckLight = 0.95 - 0.1 * side ** 6 + 0.065 * tendon + 0.061 * throat -
+      0.17 * gaussian((y - 1441) / 10) - 0.31 * blend(1462, 1493, y) * blend(0, 0.79, f);
+    if (i < 11) return [x, y, z + f * (2.3 * tendon + 1.8 * throat), shade(skin, neckLight), 'throat'];
+    const visible = blend(0, 0.44, f);
+    const socket = visible * gaussian((dx - spacing) / 20.3, (y - eyes) / 12.6);
+    const bone = visible * gaussian((dx - 31) / 21.7, (y - 1628) / 10.4);
+    const cheek = visible * gaussian((dx - 44) / 19.1, (y - 1580) / 19.2);
+    const apple = visible * gaussian((dx - 32.4) / 16, (y - 1570) / 19);
+    const hollow = visible * gaussian((dx - 53) / 16.2, (y - 1544) / 19.8);
+    const dimple = visible * gaussian((dx - width - 2) / 6.1, (y - 1545) / 6.8);
+    const crease = visible * gaussian((dx - 21 - 0.48 * (1567 - y)) / 4.2, (y - 1558) / 15.3);
+    const tip = gaussian((y - 1572) / 8);
+    const wing = visible * gaussian((dx - 13.1 * bridge) / 5.9, (y - 1568.5) / 5.8);
+    const nostril = visible * gaussian((dx - 9.2 * bridge) / 4.2, (y - 1564 - 0.073 * dx) / 1.67);
+    const nose = visible * ridge * bridge * gaussian((dx / (bridge * (8.8 + 2.5 * tip))) ** (1 + 0.22 * tip));
+    const bow = visible * gaussian((dx - 5.7) / 3.4, (y - 1554) / 7.6);
+    const chin = visible * gaussian(dx / 20.7, (y - 1507) / 9.5);
+    const depth = z + nose + 10.8 * wing - 3.85 * nostril + 1.93 * bow + 1.62 * chin -
+      6.4 * socket + 3.7 * bone + 4.5 * cheek + 2.6 * apple - 1.87 * hollow -
+      2.17 * dimple - (mature ? 2.31 : 1.67) * crease;
+    const edge = 1518 + 6 * gaussian(dx / 16) + 85 * (1 - Math.max(0, f) ** 0.96);
+    const stubble = (beard ? 0.97 : style === 6 ? 0.33 : 0) * (1 - blend(edge - 12, edge + 12, y)) *
+      blend(-0.15, 0.18, f) * (1 - blend(1548, 1576, y) * blend(0.19, 0.44, f));
+    const blush = 0.58 * cheek + 0.29 * apple + 0.43 * nose / 28 + 0.42 * wing;
+    const grain = sin(0.34 * x + 0.22 * y) * sin(0.13 * x - 0.53 * y);
+    const tone = tint(tint(skin, flush, blush + 0.023 * grain), root, (0.91 + 0.033 * grain) * stubble);
+    const shadow = (1 - blend(1565, 1571, y)) * (0.24 * nose / 24 + 0.17 * wing);
+    const light = 1 - 0.53 * socket + 0.063 * bone - 0.087 * hollow - 0.21 * dimple -
+      (mature ? 0.24 : 0.12) * crease - 0.58 * nostril - shadow - 0.11 * side ** 6 -
+      0.33 * visible * (1 - blend(1494, 1516, y)) - 0.17 * blend(1637, 1667, y) + 0.012 * grain;
+    const rough = 0.59 - 0.08 * cheek - 0.14 * nose / 28 + 0.15 * stubble;
+    if (freckles && f > 0 && dx > 23 && dx < 58 && y >= 1570 && y <= 1587 && sin(i * 74.51 + j * 48.32 + s) > 0.89) {
+      marks.push([x, y, depth]);
+    }
+    if (level === 1627 && j >= 6 && j <= 21) brows[s > 0 ? 1 : 0].push([x, y, depth]);
+    if (level === 1556 && s > 0 && j <= 12) whiskers.push([x, depth]);
+    const motion = mandible(x, y, depth);
+    const fall = neckLight + (light - neckLight) * blend(10, 15, i);
+    const point = [x, y, depth, shade(tone, fall), 'head', 0, motion, -stubble, rough];
+    // Brush the lower half of the jaw out along its normal. The existing
+    // fibre coordinate adds tapered stubble to this thicker silhouette.
+    if (beard && stubble) {
+      const growth = 2.43 * stubble * (0.94 + 0.009 * grain) * blend(11, 15, i);
+      point[0] += growth * s * side;
+      point[1] -= growth * (1 - blend(1496, 1519, y));
+      point[2] += growth * f;
+    }
+    if (atMouth && j <= 12 && join) {
+      const p = mouth(lipRow, s * j / 12);
+      p[1] = y + (p[1] - y) * join;
+      p[2] = depth + (p[2] - depth) * join;
+      p[3] = tint(point[3], p[3], join);
+      p[6] = p[6].map((v, j) => motion[j] + (v - motion[j]) * join);
+      return p;
+    }
+    if (j >= 6 && j <= 20 && level >= 1591 && level <= 1623) {
+      return eye.lid((level - 1591) / 2, (j - 13) / 7, point);
+    }
+    return point;
+  });
+
+  for (const [x, y, z] of marks) {
+    const r = 0.69 + 0.48 * sin(x * 3 + y);
+    oval([x, y, z], [r, 0.9 * r, 0.47], shade(flush, 0.49), [0, x / 81, 0], 5, 2);
+  }
+  for (const s of sides) {
+    if (chef || style !== 1 && style !== 5) {
+      const ear = [[0, 5.1], [0.28, 5.8], [0.44, 8.6], [0.56, 8.9], [0.68, 6.8],
+        [0.77, 7.1], [0.87, 11.4], [0.95, 11.7], [1, 8], [0.89, -1], [0.61, -7], [0, -11]];
+      surface(ear.length, 18, (i, u) => {
+        const [r, relief] = ear[i];
+        if (!r && u) return null;
+        const a = tau * u, y = r * cos(a) * (28.6 + 1.17 * cos(a));
+        const x = r * sin(a) * (15.7 + 3.6 * cos(a));
+        const lobe = gaussian((y + 22) / 6), crest = gaussian((r - 0.52) / 0.17);
+        const h = relief + (3.4 * crest * sin(2 * a) * s + 2.2 * lobe);
+        const tone = tint(skin, flush, 0.51 + 0.19 * lobe);
+        const color = shade(tone, 0.44 + 0.54 * blend(5, 11, h) + 0.07 * lobe);
+        return [s * (80.1 + 0.79 * h + 0.128 * y) + 0.61 * x, 1590 + y, 0.61 * h - 0.79 * x * s - 0.2 * y, color];
+      });
+      oval([80.8 * s, 1586.1, 13.6], [3.83, 5.84, 3.71], tint(skin, flush, 0.34), [0, 0, -0.12 * s], 8, 4);
+      if (earrings) {
+        oval([84.3 * s, 1565.5, 11.8], [3.65, 3.65, 3.65], brass, undefined, 8, 4);
+        oval([84.3 * s, 1559.7, 11.8], [3.13, 4.86, 3.13], linen, undefined, 8, 4);
+      }
+    }
+    portraitEye(model, look, face, s, brows[s > 0 ? 1 : 0], eye);
+    if (glasses) {
+      roughness(0.34);
+      const rim = new Color('#472e2a');
+      const arc = Array.from({ length: 29 }, (_, i) => {
+        const t = tau * i / 28;
+        return [s * (spacing + 1) + 27 * cos(t), eyes - 1 + 18.6 * sin(t), 113 - s * 9.1 * cos(t), 1.86 + 0.18 * sin(t)];
+      });
+      strand(arc, rim, 1, 5);
+      strand([[s * (spacing + 23), eyes + 9.8, 105.5, 1.94], [s * 62, eyes + 10.4, 102, 2.16],
+        [s * 66, eyes + 10, 94, 1.72], [s * 87, eyes + 4, 17, 1.82],
+        [s * 88, eyes + 2, 5, 2.24], [s * 84, eyes - 11, -18, 0]], rim, 1, 5);
+      oval([s * 62, eyes + 10.4, 102.8], [2.49, 2.49, 2.49], brass, undefined, 7, 3);
+      roughness(0.57);
+    }
+    if (beard || style === 6) {
+      surface(7, 24, (i, u) => {
+        const t = s > 0 ? u : 1 - u;
+        const column = Math.round(t * 24) / 2;
+        const [x0, z0] = whiskers[Math.floor(column)], [x1, z1] = whiskers[Math.ceil(column)];
+        const x = (x0 + x1) / 2;
+        const hair = sin(PI * 15 * t + 0.73 * i);
+        const y = 1546.4 + 1.3 * cos(t * 1.73 * PI) - t * 2.31 + 0.47 * hair +
+          (beard ? 10.43 : 8.61) * (0.78 + 0.37 * sin(PI * t) - 0.74 * t ** 3) * i / 6;
+        const z = 0.235 * (z0 + z1) + 0.53 * (108.8 - 9.86 * t * t) +
+          [0.11, 2.17, 3.27, 3.14, 2.57, 1.16, -0.74][i] + 0.24 * hair;
+        const c = shade(brow, [0.66, 0.87, 1.08, 1.25, 1.08, 0.87, 0.66][i] + 0.24 * hair);
+        return [s * x, y, z, c, 'head', 0, undefined, 14 + x * 1.31 - i * (1.36 + t * 0.62), 0.58];
+      }, false);
+    }
+  }
+  if (glasses) strand([[-9, eyes + 2, 121, 1.9], [-4, eyes + 5.1, 122, 1.8],
+    [0, eyes + 5.9, 122.6, 1.91], [4, eyes + 5.1, 122, 1.8], [9, eyes + 2, 121, 1.9]], ink, 1, 5);
+}
+
+
+// The iris stays round. The lids ride over the corneal dome rather than
+// scaling the pupil with the blink. Both rims meet below the eye centre.
+function eyelids({ skin, expression, mature }, { eyes, width, gentle, brow }) {
+  const h = [5.86, 5.8, 5.63, 5.74][expression] + (gentle ? 0.36 : 0) - (mature ? 0.38 : 0);
+  const slope = [0.082, 0.014, 0.048, 0.062][expression];
+  const arch = d => 0.066 + 0.934 * Math.max(0, 1 - d * d) ** 0.74;
+  const center = d => eyes + slope * d * width;
+  const top = d => center(d) + h * arch(d) * (1 - 0.19 * d);
+  const low = d => center(d) - h * arch(d) * (0.81 + 0.126 * d);
+  const depth = (d, y) => 100.9 - 4.65 * d - 3.82 * d * d - 0.027 * (y - center(d)) ** 2;
+  const rim = skin.clone().multiply(new Color(1.08, 0.64, 0.66));
+  const duct = tint(rim, skin, 0.21), lash = tint(ink, brow, 0.28);
+  // Continue the loops of the cheek up over the lower rim, behind the
+  // opening and out through the top lash and fold. The first and last
+  // rows stay on the face, giving both lids the same tangent as the skin.
+  const rows = [
+    null, [-8.8, -0.36, shade(skin, 0.87), 0, 0.46],
+    [-5.3, 0.17, shade(skin, mature ? 0.68 : 0.81), 0, 0.85],
+    [-3.1, 0.62, shade(skin, 0.97), 0.15], [-1.7, 0.94, shade(skin, 0.91), 0.47],
+    [-0.61, 1.09, shade(rim, 0.82), 0.96], [0, 0.89, rim, 1],
+    [0.09, -0.81, duct, 1], [0, -1.44, lash, 0], [0.14, -0.79, lash, 1],
+    [-0.63, 1.16, lash, 1], [0.43, 1.71, lash, 1], [1.39, 1.43, shade(rim, 0.74), 0.92],
+    [2.87, 1.18, shade(skin, 0.87), 0.74], [4.7, 0.37, shade(rim, 0.59), 0.42],
+    [6.72, 0.82, shade(skin, 0.87), 0, 0.76], null,
+  ];
+  function lid(i, d, base) {
+    if (!rows[i]) return base;
+    const [offset, relief, c, weight, amount = 1] = rows[i];
+    const t = arch(d), upper = i > 8;
+    const open = i === 8 ? center(d) : upper ? top(d) : low(d);
+    const close = center(d) - (upper ? 2.19 : 1.67) * t;
+    const y = open + offset * (0.37 + 0.63 * t);
+    const move = (close - open) * weight;
+    const z = depth(d, y) + relief * (0.51 + 0.49 * t);
+    const blink = weight ? [move, depth(d, y + move) - depth(d, y)] : 0;
+    const tone = tint(c, duct, d ** 6 * (d > 0 ? 0.72 : 0.88));
+    return [base[0], base[1] + amount * (y - base[1]), base[2] + amount * (z - base[2]),
+      tint(base[3], tone, amount), 'head', blink, undefined, 0, 0.52];
+  }
+  return { low, top, depth, duct, lid };
+}
+
+function portraitEye({ surface, strand }, look, face, s, browRow, { low, top, depth, duct }) {
+  const { skin, iris, beard, expression } = look;
+  const { eyes, spacing, width, gentle, brow } = face;
+  const x = d => s * (spacing + width * d);
+  const sclera = new Color('#efeae0');
+  const recess = [0, -1.52];
+  surface(7, 18, (i, u) => {
+    const d = s * (2 * u - 1), y = low(d) + (top(d) - low(d)) * i / 6;
+    const tone = tint(sclera, duct, (d < 0 ? 0.85 : 0.57) * d ** 4);
+    const c = shade(tone, [0.74, 0.88, 0.97, 0.98, 0.92, 0.78, 0.57][i]);
+    return [x(d), y, depth(d, y), c, 'head', recess, undefined, 0, 0.28];
+  }, false);
+  const radius = [1, 0.94, 0.85, 0.71, 0.57, 0.49, 0];
+  surface(radius.length, 22, (i, u) => {
+    const r = radius[i], a = tau * u;
+    if (!r && u) return null;
+    const d = (s * 6.23 * r * cos(a) - 0.71) / width;
+    const y = eyes + 0.53 + 6.23 * r * sin(a);
+    const light = [0.21, 0.38, 0.98, 1.17, 0.89][i] * (1 - 0.48 * sin(a) + 0.16 * cos(10 * a));
+    const tone = i > 4 ? shade(ink, 0.28) : shade(iris, light);
+    return [x(d), y, depth(d, y) + 0.28 + 0.49 * (1 - r * r), tone, 'head', recess, undefined, 0, 0.22];
+  });
+  for (const [dx, dy, r] of [[-2.18, 2.17, 1.44], [2.58, -1.59, 0.58]]) {
+    surface(3, 8, (i, u) => {
+      if (i === 2 && u) return null;
+      const a = tau * u, t = [1, 0.63, 0][i];
+      const d = (s * (dx + r * t * cos(a)) - 0.71) / width;
+      const y = eyes + dy + r * t * sin(a);
+      return [x(d), y, depth(d, y) + 0.97 - 0.15 * t, shade(linen, i ? 1.25 : 0.55), 'head', recess, undefined, 0, 0.17];
+    });
+  }
+
+  const lift = [1.64, s * 1.78, 0.63, 1.34][expression];
+  const thick = beard ? 1.23 : expression === 1 ? 0.32 : -0.09;
+  const hairs = [];
+  surface(6, browRow.length - 1, (i, u) => {
+    const [x, , depth] = browRow[Math.round((browRow.length - 1) * u)];
+    const t = s > 0 ? u : 1 - u;
+    const high = 1626.4 + lift + (gentle ? 5.33 : 4.1) * sin(PI * t * 0.92) - 4 * t ** 4;
+    const span = (6.41 + thick) * (0.26 + 0.79 * sin(PI * t) ** 0.46 + 0.19 * cos(PI * t));
+    const y = high + (i / 5 - 0.5) * span;
+    const z = depth + [-0.42, 0.73, 1.28, 1.17, 0.65, -0.17][i] - 0.017 * (y - 1627) ** 2;
+    const c = tint(brow, skin, [0.11, 0.021, 0, 0.012, 0.036, 0.16][i] + 0.17 * (1 - t) ** 6);
+    if (i === 2 && t < 0.89) hairs.push([x, y, z, span, t]);
+    return [x, y, z, c, 'head', 0, undefined, 7 + 37 * t - i * (0.31 + t), 0.62];
+  }, false);
+  for (const [x, y, z, span, t] of hairs) {
+    strand([[x - 0.87 * s, y - span * 0.41, z - 0.68, 0], [x, y, z + 0.06, 0.39],
+      [x + (1.07 + 2.41 * t) * s, y + (0.45 - 0.31 * t) * span, z - 2.73 * t, 0]], shade(brow, 0.68 + 0.18 * sin(x)), 0.69, 4);
+  }
+}
+
+
 function sculptEye({ surface, eye, oval, roughness }, features, s) {
   const { skin, warmth, brow, expression, eyes, width, spacing, iris, beard, gentle, mature } = features;
   const x = s * spacing, slope = [0.097, -0.023, 0.027, 0.074][expression];
@@ -666,21 +1026,27 @@ function sculptMouth(surface, { skin, shadow, expression, gentle, beard }) {
   }, false);
 }
 
-function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, mature }) {
+function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, mature }, detail) {
   const bob = !chef && (style === 1 || style === 5);
   const curly = !chef && (style === 3 || style === 7);
   const tied = style === 2 && !chef;
   const partSide = [0, 1, 6].includes(style) ? 1 : -1;
   const height = chef ? 1740 : curly ? style === 3 ? 1772 : 1765 : tied ? 1749 : style === 0 ? 1766 : 1759;
   const volume = chef ? 1 : tied ? 3 : curly ? style === 3 ? 19 : 11 : bob ? 13 : 4;
-  const segments = chef ? 24 : curly ? 38 : tied ? 36 : bob ? 40 : 42;
-  const levels = chef ? 10 : bob ? 14 : tied ? 12 : 13;
+  const segments = detail ? (chef ? 72 : 88) : chef ? 24 : curly ? 38 : tied ? 36 : bob ? 40 : 42;
+  const levels = detail ? (chef ? 15 : bob ? 22 : 19) : chef ? 10 : bob ? 14 : tied ? 12 : 13;
   const high = style === 4 ? 13 : style === 0 ? 8 : style === 6 ? -6 : 0;
   const sweep = bob ? 0.24 : tied ? 0.21 : curly ? -0.22 : 0.38;
 
   // A scalp-grown hairline beneath an asymmetric part. The first two
   // rows return underneath the locks, including at the temples and nape.
-  surface(levels + 1, segments, (i, u) => {
+  // Compress the locks under the inside of the hat band.
+  function fitted(x, y, z) {
+    const radius = Math.hypot(x * 0.868, z * 0.884 / 1.12);
+    const factor = 1 - blend(1626, 1652, y) * Math.max(0, 1 - 96.5 / radius);
+    return [x * factor, y, z * factor];
+  }
+  function scalp(i, u) {
     if (i === levels && u) return null;
     const t = Math.max(0, (i - 1) / (levels - 1));
     const band = tau * (u - 0.5);
@@ -695,6 +1061,7 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     if (bob) {
       const end = (style === 1 ? 1456 : 1492) + 16 * alpha + 15 * sin(6 * root) + 13 * face;
       edge = end + (edge - end) * blend(0.36, 0.71, face - 0.091 * alpha);
+      if (detail) edge -= 15.4 * gaussian((alpha + 0.56) / 0.24) * facing;
     } else if (curly) {
       edge += 8.5 * sin(8 * root) + 4.7 * alpha - 7 * temple;
     } else {
@@ -702,6 +1069,8 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     }
     // Turn the roots towards the part and draw the long locks around
     // the crown. A low frequency wave gives the silhouette a loose lift.
+    if (detail) edge += 1.78 * sin(24 * root + 0.7 * style) + 1.24 * cos(31 * root) +
+      (bob ? 0 : 4.73 * blend(0.15, 0.87, -face));
     const flow = sin(PI * t);
     const swash = sweep * flow * (0.27 + 0.86 * facing) * (1 - 0.83 * part);
     const a = root + partSide * (swash + 0.034 * sin(7 * root + 5.1 * t) * flow);
@@ -710,10 +1079,12 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     const arch = t <= start ? t : start + (1 - start) * sin(PI / 2 * (t - start) / (1 - start));
     const y = edge + (height - edge) * arch + (bob && !i ? 12 : 0);
     const crown = Math.sqrt(Math.max(0, 1 - (Math.max(0, y - 1639) / (height - 1639)) ** 2));
-    const tuck = [bob ? 0.69 : 0.82, 0.973, 1.02][i] ?? 1;
-    const nape = (0.073 + 0.205 * Math.max(0, -front)) * (1 - blend(1526, 1605, y));
+    const tuck = detail ? i === 0 ? (bob ? 0.69 : 0.75) : 0.954 + 0.046 * blend(0.84, 2.32, i) :
+      [bob ? 0.69 : 0.82, 0.973, 1.02][i] ?? 1;
+    const nape = (0.073 + (detail ? 0.116 : 0.205) * Math.max(0, -front)) * (1 - blend(1526, 1605, y));
     const taper = bob ? 1 - 0.17 * (1 - blend(0, 0.21, t)) : 1 - nape;
-    const radius = crown * tuck * taper;
+    const tip = detail && !bob ? 1 - 0.088 * blend(0.33, 0.99, -front) * (1 - blend(0, 0.22, t)) : 1;
+    const radius = crown * tuck * taper * tip;
     const longSide = gaussian((alpha + 0.46) / 0.5);
     const roll = t - 0.11 * alpha - 0.033 * sin(4.4 * alpha);
     const wave = gaussian((roll - 0.24) / 0.16) + 0.57 * gaussian((roll - 0.55) / 0.177);
@@ -729,11 +1100,58 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     const z = radius * front * (119 + thickness) * (1 + 0.28 * side * side) - 2 - (tied ? 39 : 12) * fall;
     const gray = mature ? tint(hair, linen, 0.11 * abs(side) ** 6 * (1 - t)) : hair;
     const light = 0.94 + ripple * 0.23 - 0.38 * part + 0.44 * facing * longSide * wave + 0.17 * cos((t - 0.52) * 5);
-    const tone = i < 2 ? 0.34 : 0.92 * light + 0.08;
+    const texture = detail ? 0.13 * sin(26 * root - 3.61 * t) + 0.085 * cos(38 * root + 4 * t) : 0;
+    const tone = i < 2 ? (detail && i ? 0.53 : 0.34) : 0.92 * light + 0.08 + texture;
     const relief = lift * 0.42 + (curly ? ripple * 3.69 * (1 - t) : 0);
     const fiber = 12 + (root + PI) * 88 + 2.9 * sin(6 * root + 6 * t) + 1.6 * ripple;
-    return [x, y + relief, z, shade(gray, tone), 'head', 0, undefined, fiber, 0.54 - 0.029 * ripple];
-  });
+    const point = [x, y + relief + (detail && !i && !bob ? 4.3 : 0), z];
+    return [...(chef && detail ? fitted(...point) : point), shade(gray, tone), 'head', 0, undefined, fiber, 0.54 - 0.029 * ripple];
+  }
+  surface(levels + 1, segments, scalp);
+  // The jaw can turn clear of the inner edge of a bob. Return the
+  // underside of its hem into the head, with the same growth direction.
+  if (detail && bob) {
+    const hem = Array.from({ length: segments }, (_, j) => scalp(0, j / segments));
+    surface(5, segments, (i, u) => {
+      const [x, y, z, , , , , fiber] = hem[Math.round(u * segments)];
+      const t = 1 - i / 4;
+      return [x * (1 + 0.13 * sin(PI * t) - 0.18 * t), y + Math.max(12, 1632 - y) * t,
+        z * (1 - 0.28 * t), shade(hair, 0.34 + 0.17 * sin(PI * t)), 'head', 0, undefined, fiber, 0.64];
+    });
+  }
+  if (detail) {
+    // Taper each swept panel at both ends and roll its edges into the
+    // underlying hair. The shortest strands curl loose at the temples.
+    const count = chef ? 46 : curly ? 58 : 54;
+    for (let n = 0; n < count; n++) {
+      const phase = n * 13.947 + 3.12 * style;
+      const root = (n + 0.5 + 0.23 * sin(phase)) / count;
+      if (abs(root - 0.5) > 0.351) continue;
+      const start = n % 4 === 2 ? 0.14 + 0.08 * sin(phase * 3) : 0;
+      const length = (0.69 + 0.19 * cos(phase * 0.71) - 0.43 * start) *
+        (1 - 0.32 * blend(0.17, 0.36, abs(root - 0.5)));
+      const width = (0.44 + 0.12 * cos(phase * 2.3)) / count;
+      const tip = start ? 0 : 2.65 + 1.53 * sin(phase * 3.9) + (bob ? 2.6 : curly ? 2.35 : tied ? -1.1 : 0);
+      const rows = curly ? 10 : 8;
+      surface(rows + 1, 4, (i, u) => {
+        const across = u * 2 - 1, rise = (i / rows) ** 1.42;
+        const t = start + rise * length;
+        const spread = 0.057 + 0.94 * sin(PI * i / rows) ** 0.62;
+        const wave = sin(phase + (curly ? 9.61 : 5.16) * t);
+        const arc = root + width * (across * spread + (curly ? 0.94 : 0.53) * wave);
+        const [x, y, z, base, , , , fiber] = scalp(1 + t * (levels - 1), arc);
+        const crest = (curly ? 3.68 : bob ? 2.74 : tied ? 1.44 : 2.02) * (1 + 0.27 * wave);
+        const h = (crest * (1 - across * across) - 0.87 * across * across) * spread -
+          1.74 * (1 - spread) - (bob ? 0 : 3.61 * (1 - rise) ** 8 * blend(24, 92, -z));
+        const tilt = Math.max(y - 1632, 0);
+        const scale = h / Math.hypot(x, tilt, z);
+        const light = 0.97 + 0.21 * cos(phase * 1.77) + 0.17 * wave + 0.21 * spread - 0.14 * across * across;
+        const point = [x * (1 + scale), y + tilt * scale - tip * (1 - rise) ** 14, z * (1 + scale)];
+        return [...(chef ? fitted(...point) : point),
+          tint(base, shade(hair, light), 0.72 - 0.55 * across * across), 'wisp', 0, undefined, fiber, 0.51 + 0.032 * wave];
+      }, false);
+    }
+  }
 
   // Locks share a darker underside and a band of reflected light on the
   // crest. Reverse the sweep for partings on the opposite temple.
@@ -743,7 +1161,7 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     const tuck = curly ? 21 : bob ? 19 : tied ? 8 : 12;
     for (let i = 0; i < path.length; i++) {
       const [x, y, z, r] = path[i];
-      const p = [x * partSide, y, z - tuck * blend(65, 100, z), r];
+      const p = [x * partSide, y, z - (tuck + (detail && !r ? 5.8 : 0)) * blend(65, 100, z), r];
       if (i) {
         const a = path[i - 2] ?? path[i - 1], b = path[i + 1] ?? path[i];
         const last = points[points.length - 1];
@@ -754,18 +1172,20 @@ function hairdo({ surface, strand, roughness }, { style, chef, hair, apron, matu
     }
     strand(points, (i, u) => {
       const shine = sin(PI * i / (points.length - 1));
-      return shade(hair, light * (0.68 + 0.35 * shine + 0.27 * sin(tau * u)));
-    }, thickness, segments, 'lock');
+      const highlight = detail ? 0.18 * sin(4 * tau * u - i * 0.61) : 0;
+      return shade(hair, light * (0.68 + 0.35 * shine + 0.27 * sin(tau * u) + highlight));
+    }, thickness, detail ? segments + 3 : segments, 'lock');
   }
 
-if (chef) {
+  if (chef) {
     roughness(0.84);
     const white = new Color('#fff8e7');
     const band = [[1657, 108], [1661, 117], [1667, 119], [1674, 118], [1719, 118], [1725, 114], [1734, 92]];
-    surface(band.length, 22, (i, u) => [sin(tau * u) * band[i][1], band[i][0],
-      cos(tau * u) * band[i][1] * 1.12, i < 3 ? apron : white]);
+    if (detail) band.splice(0, 1, [1656, 91], [1656, 114], [1657, 116]);
+    surface(band.length, detail ? 48 : 22, (i, u) => [sin(tau * u) * band[i][1], band[i][0],
+      cos(tau * u) * band[i][1] * 1.12, i < (detail ? 5 : 3) ? apron : white]);
     const puff = [[1716, 101], [1727, 131], [1754, 148], [1794, 142], [1819, 119], [1833, 68], [1835, 0]];
-    surface(puff.length, 30, (i, u) => {
+    surface(puff.length, detail ? 60 : 30, (i, u) => {
       const [y, width] = puff[i];
       if (!width && u) return null;
       const a = tau * u, r = width * (1 + 0.066 * cos(10 * a));
@@ -775,11 +1195,11 @@ if (chef) {
     // The bun curls over its own centre and gathers into a narrow tie.
     const knot = [[1703, 28], [1718, 42], [1731, 49], [1735, 44], [1742, 56],
       [1755, 66], [1780, 64], [1805, 51], [1815, 33], [1813, 17], [1802, 0]];
-    surface(knot.length, 18, (i, u) => {
+    surface(knot.length, detail ? 48 : 18, (i, u) => {
       const [h, r] = knot[i];
       if (!r && u) return null;
       const a = u * tau + i * 0.27, twist = sin(a * 5 - i * 0.77);
-      const radius = r * (1 + 0.083 * twist);
+      const radius = r * (1 + 0.083 * twist + (detail ? 0.031 * sin(13 * a - 2.17 * i) : 0));
       const c = i < 3 ? apron : shade(hair, i === 3 ? 0.47 : 1 + 0.29 * twist);
       return [radius * sin(a) + (h - 1735) * 0.21, h + radius * 0.137 * cos(a),
         -82 + radius * cos(a) - (h - 1735) * 0.19, c, 'head', 0, undefined, i < 3 ? 0 : 5 + u * 334, 0.47];
@@ -789,7 +1209,7 @@ if (chef) {
     lock([[-72, 1663, 84, 0], [-87, 1637, 78, 7], [-83, 1613, 81, 4.2],
       [-87, 1596, 75, 2.6], [-81, 1586, 73, 0]], 0.66, 1.14, 5);
     lock([[71, 1665, 80, 0], [88, 1642, 72, 7], [85, 1618, 73, 4], [90, 1602, 63, 0]], 0.61, 1.06, 5);
-    lock([[-24, 1656, 123, 0], [-46, 1654, 121, 1.7], [-62, 1648, 109, 1.3], [-77, 1643, 91, 0]], 0.62, 1.31, 4);
+    if (!detail) lock([[-24, 1656, 123, 0], [-46, 1654, 121, 1.7], [-62, 1648, 109, 1.3], [-77, 1643, 91, 0]], 0.62, 1.31, 4);
   } else if (curly) {
     // Uneven temple curls and a loose sweep over the forehead.
     lock([[-9, 1710, 97, 0], [8, 1691, 126, 16], [28, 1676, 134, 17], [22, 1659, 134, 13],
@@ -808,12 +1228,18 @@ if (chef) {
     lock([[76, 1673, 91, 0], [89, 1632, 96, 11], [96, 1579, 92, 13], [94, 1545, 91, 10],
       [89, 1528, 90, 5], [77, 1513, 93, 0]], 0.63);
     lock([[-81, 1622, 97, 0], [-91, 1580, 96, 5.1], [-86, 1551, 93, 4.5], [-72, 1537, 93, 0]], 0.5, 1.29, 5);
+    const rise = detail ? 8 : 0;
     lock([[35, 1697, 112, 0], [13, 1685, 124, 7.5], [-18, 1666, 136, 9.5],
-      [-45, 1646, 130, 7.2], [-69, 1632, 109, 4.8], [-80, 1616, 98, 0]], 0.66, 1.13);
+      [-45, 1646 + rise, 130, 7.2], [-69, 1632 + rise, 109, 4.8], [-80, 1616 + rise, 98, 0]], 0.66, 1.13);
     for (const s of sides) {
       const end = (style === 1 ? 1459 : 1498) + 14 * s;
-      lock([[95 * s, 1582, 54, 0], [114 * s, 1558, 47, 11], [108 * s, end + 32, 58, 9],
-        [94 * s, end + 2, 67, 6], [87 * s, end - 6, 39, 0]], 0.78, 1.07, 5);
+      if (detail) {
+        lock([[90 * s, 1582, 54, 0], [104 * s, 1558, 47, 12], [101 * s, end + 39, 48, 11],
+          [92 * s, end + 23, 46, 8], [82 * s, end + 7, 37, 0]], 0.78, 1.07, 5);
+      } else {
+        lock([[95 * s, 1582, 54, 0], [114 * s, 1558, 47, 11], [108 * s, end + 32, 58, 9],
+          [94 * s, end + 2, 67, 6], [87 * s, end - 6, 39, 0]], 0.78, 1.07, 5);
+      }
     }
   } else {
     const dz = style === 4 ? 8 : 0;
@@ -822,7 +1248,7 @@ if (chef) {
     lock([[-16, 1672 + dz, 122, 0], [-33, 1664 + dz, 144, 7], [-52, 1649 + dz, 126, 6],
       [-66, 1642 + dz, 114, 3], [-74, 1634 + dz, 95, 0]], 0.63, 1.21, 5);
     if (style === 6) {
-      lock([[76, 1665, 71, 0], [91, 1638, 66, 5.4], [95, 1611, 54, 3.9], [93, 1592, 51, 0]], 0.66);
+      if (!detail) lock([[76, 1665, 71, 0], [91, 1638, 66, 5.4], [95, 1611, 54, 3.9], [93, 1592, 51, 0]], 0.66);
       lock([[18, 1702, 107, 0], [1, 1681, 139, 5.2], [-7, 1662, 144, 4.8],
         [-24, 1646, 139, 3.2], [-37, 1642, 126, 0]], 0.67, 1.19);
     }
@@ -1177,13 +1603,13 @@ function clothes(model, style) {
   }
 }
 
-export function dressCharacter(template, data, isStaff) {
+export function dressCharacter(template, data, isStaff, detail = false) {
   const style = styleFor(data, isStaff);
   const model = tailor(template, style);
-  sculptFace(model, style);
+  sculptFace(model, style, detail);
   model.roughness(0.51);
   model.setScalp(true);
-  hairdo(model, style);
+  hairdo(model, style, detail);
   model.setScalp(false);
   model.roughness(0.86);
   clothes(model, style);
