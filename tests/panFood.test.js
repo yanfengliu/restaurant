@@ -43,7 +43,7 @@ test('every simmer rests inside the open pan, cooks in place and can rewind', t 
             assert.ok(face.getArea() > 1e-10);
           }
         });
-        assert.ok(floor >= 12 && draws <= 2 && triangles < 2000);
+        assert.ok(floor >= 12 && draws <= 2 && triangles < (type === 'bowl' ? 7000 : 2000));
       }
       if (cook === 0.43) middle = color.array.slice();
     }
@@ -53,6 +53,23 @@ test('every simmer rests inside the open pan, cooks in place and can rewind', t 
     update(0);
     assert.deepEqual(position.array, initial);
     assert.deepEqual(color.array, raw);
+  }
+});
+
+test('both faces of the sauce bend over the lip without long spanning triangles', t => {
+  const { panFood } = createCuisine(workbench(t));
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (const id of ['pasta', 'risotto']) {
+    const { mesh, update } = panFood(new THREE.Group(), id);
+    const { index, attributes: { position } } = mesh.geometry;
+    for (const plate of [0, 1]) {
+      update(1, plate);
+      for (let i = 0; i < index.count; i++) {
+        a.fromBufferAttribute(position, index.getX(i));
+        b.fromBufferAttribute(position, index.getX(i % 3 === 2 ? i - 2 : i + 1));
+        assert.ok(a.distanceToSquared(b) < 0.03 ** 2, id + ' edge crosses more than 30 mm');
+      }
+    }
   }
 });
 

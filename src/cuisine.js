@@ -379,36 +379,183 @@ function mushroom(m, x, y, z, r, tilt, sides = 7) {
   m.turn(profile, sides, (u, v, w) => [x + (u * cos(tilt) - v * sin(tilt)) * r, y + (u * sin(tilt) + v * cos(tilt)) * r, z + w * r]);
 }
 
-function bowlFood(m, stage, pasta, garnish = m) {
-  const h = 31 + 15 * stage, radius = 106 + 14 * stage;
-  const sauce = pasta ? 0x992610 : 0xb06a31;
-  m.turn([[0, 18, sauce], [91, 18, sauce], [radius, h - 3, sauce], [radius - 2, h, sauce],
-    [radius * 0.64, h + 12, pasta ? 0xda310c : 0xeac384], [0, h + 19, pasta ? 0xeb5117 : 0xffdd93]], 18);
-  if (pasta) {
-    // Loose, nested strands wind up above the rim and back into the sauce.
-    for (let j = 0; j < stage * 2; j++) {
-      const path = Array.from({ length: 17 }, (_, i) => {
-        const a = i * 0.446 + j * 2.6, r = radius - 24 - j * 13 + 13 * sin(a * 3 + j);
-        const y = h + j * 6 + 10 + sin(a * 3 + j * 2) * 10;
-        return [cos(a) * r + 12 * sin(j), y - (i === 0 || i === 16 ? 17 : 0), -sin(a) * r, 9];
-      });
-      m.strand(path, [0xf6a11b, 0xffbf33, 0xe67810][j % 3]);
+// Both faces of the sauce bend over the skillet rim. Use short edges all
+// the way to the centre, with fewer points on the smaller rings.
+function sauce(m, h, radius, pasta, surface) {
+  const shade = pasta ? 0x912009 : 0xae652c;
+  const palette = pasta ? [0x9e1509, 0xcc230b, 0xef340b, 0xff5017] : [0xd29450, 0xe6b771, 0xeec381, 0xf7d594];
+  const centre = pasta ? (h - 40) * 0.35 : 0;
+  let last = [m.point(0, 18, 0, shade)];
+  function ring(size, y, count, top = false) {
+    const row = Array.from({ length: count }, (_, i) => {
+      const a = TAU * i / count, ripple = sin(a * 7 + size) + 0.74 * cos(a * 11 - size);
+      const r = top ? size + 1.1 * ripple : size;
+      const tint = top ? palette[Math.floor(2 + ripple)] : shade;
+      return m.point(r * cos(a), y + (top ? ripple * 1.5 : 0), -r * sin(a), tint);
+    });
+    // Zip unequal rings together at the nearest angle.
+    const n = last.length;
+    if (count === n || n === 1) m.join(last, row);
+    else for (let i = 0, j = 0; i < n || j < count;) {
+      const a = last[i % n], b = row[j % count];
+      const next = (i + 0.5) * count < (j + 0.5) * n ? last[++i % n] : row[++j % count];
+      m.indices.push(a, next, b);
     }
-    for (let i = 0; i < stage; i++) tomato(m, 77 * cos(2.16 * i), h + stage * 8 + 16, 78 * sin(2.16 * i), 22);
-    m.oval(0, h + stage * 9, 0, 56, 19, 46, 0xd62c10, 9, 0.4);
-  } else {
-    for (let i = 0; i < 31 * stage; i++) {
-      const a = i * 2.4, r = Math.sqrt(i / (31 * stage)) * (radius - 14);
-      const y = h + 20 - 17 * (r / radius) ** 2;
-      m.oval(r * cos(a), y, r * sin(a), 12, 6, 6, [0xffe6b1, 0xda8636, 0xffcd78, 0xffda95, 0x6f9430][i % 5], 4, a * 2);
-    }
-    for (let i = 0; i < stage * 2; i++) {
-      const a = 2.39 * i;
-      mushroom(m, 78 * cos(a), h + 24, 70 * sin(a), 23 + 6 * sin(i), cos(i * 2) * 0.69);
+    last = row;
+  }
+  for (let i = 1; i <= 6; i++) ring(i * 15, 18, i * 7);
+  for (let i = 1; i <= 4; i++) ring(90 + i * (radius - 90) / 4, 18 + i * (h - 24) / 4, 46);
+  for (let i = 10; i > 0; i--) {
+    const r = (radius - 3) * i / 10;
+    ring(r, surface(r) + centre * Math.max(0, 1 - r / 52), i * 5, true);
+  }
+  m.join(last, [m.point(0, surface(0) + centre, 0, palette[2])]);
+}
+
+// Flat ribbons twist along their length, with darker, sauce-stained folds.
+function linguine(m, stage, radius, surface) {
+  const along = new THREE.Vector3(), across = new THREE.Vector3(), up = new THREE.Vector3();
+  const vertical = new THREE.Vector3(0, 1, 0);
+  const count = 6 + stage * 4;
+  for (let j = 0; j < count; j++) {
+    const f = j / count, sweep = 4.74 + 0.72 * sin(2.55 * j);
+    const base = radius * (0.805 - 0.636 * f);
+    const wave = Math.min(11, base * 0.13);
+    const steps = Math.ceil(Math.max(62, base + 10) * sweep / 16.3);
+    const wheat = [0xffb93a, 0xef8416, 0xffc242, 0xf27516][j % 4];
+    const path = Array.from({ length: steps + 1 }, (_, i) => {
+      const t = i / steps, a = j * 2.39 + sweep * t;
+      const r = base + wave * (sin(2 * a + j) + 0.48 * cos(3 * a - j));
+      const x = r * cos(a) + (f * 56 + 5) * sin(j * 3.5);
+      const z = -r * sin(a) + (f * 49 + 5) * cos(j * 2.6);
+      const rise = Math.min(1, i / 4, (steps - i) / 4);
+      const high = rise * (7 + 2 * stage + 3.6 * stage * f + 5 * sin(3 * a + j * 4.1));
+      const y = surface(Math.hypot(x, z)) + high - 6;
+      const tilt = 0.74 * sin(2 * a + j * 3) + 0.13 * sin(4 * a - j);
+      return [x, y, z, tilt, a, high];
+    });
+    let last;
+    for (let i = 0; i <= steps; i++) {
+      const [x, y, z, tilt, a, high] = path[i];
+      along.fromArray(path[i + 1] || path[i]).sub(across.fromArray(path[i - 1] || path[i])).normalize();
+      across.crossVectors(along, vertical).normalize();
+      up.crossVectors(across, along);
+      function edge(u, v, tint) {
+        const w = u * cos(tilt) - v * sin(tilt), rise = u * sin(tilt) + v * cos(tilt);
+        return m.point(x + w * across.x + rise * up.x, y + rise * up.y, z + w * across.z + rise * up.z, tint);
+      }
+      const stain = high < 11 || cos(2 * a - j) > 0.94;
+      const row = !high ? [m.point(x, y, z, 0xaf390e)] : [
+        edge(-7.8, -0.75, 0xd86a0b), edge(-1.3, 4.9, stain ? 0xff892e : 0xffe391),
+        edge(7.6, 0.7, stain ? 0xe85808 : wheat), edge(1.5, -4.1, 0xc64c0a),
+      ];
+      if (last) m.join(last, row);
+      last = row;
+      if (i === Math.round(steps * (0.53 + 0.21 * cos(7.1 * j)))) {
+        m.oval(x, y + 3.9, z, 6, 2, 2.9, j % 3 ? 0x488b24 : ivory, 4, a + j);
+      }
     }
   }
-  const top = h + (pasta ? stage * 9 + 17 : 20);
-  for (let i = 0; i < 4; i++) leaf(garnish, 0, top, 0, i * 2.4 + 0.3, 30 + 17 * sin(i), 13, 8 + cos(i * 5) * 3);
+}
+
+function pomodoro(m, stage, radius, surface) {
+  linguine(m, stage, radius, surface);
+  // Tilt the cut halves towards the centre and expose the seed pockets.
+  for (let i = 0; i < stage; i++) {
+    const a = [0.1, 2.48, 4.19][i], r = radius * [0.61, 0.57, 0.68][i];
+    const x = r * cos(a), z = -r * sin(a), y = surface(r) + stage * 4 + 13;
+    const s = 20 + 3 * cos(i), tilt = -5 * cos(i * 2.8);
+    const place = (u, v, w) => [x + s * u + w * 3, y + v + u * tilt - w * 3, z + w * s * 0.92];
+    m.turn([[0, -18, 0x930d09], [0.78, -12, 0xb91008], [1, -3, 0xf51c0a], [0.95, 1, 0xff5627],
+      [0.78, 1.5, 0xff9860], [0.62, 1.2, 0xc41704], [0, 2, 0xffac4b]], 11, place);
+    for (let j = 0; j < 4; j++) {
+      const b = j * PI / 2 + a;
+      m.oval(...place(0.46 * cos(b), 2, -0.46 * sin(b)), 3.8, 1.4, 1.65, 0xffde83, 4, b + 0.42);
+    }
+  }
+  for (let i = 0; i < stage * 7; i++) {
+    const a = 2.38 * i + 1, r = (radius - 19) * ((i + 1) / (stage * 7)) ** 0.87;
+    const x = r * cos(a), z = -r * sin(a), y = surface(r) + stage * 6 - 5 - r * 0.05;
+    const s = 14 + 5 * cos(3.77 * i);
+    m.turn([[0, -12, 0x851207], [1, 0, 0xc01606], [0.82, 7, 0xf93306], [0, 10, 0xff5721]], 6,
+      (u, v, w) => [x + s * u + 7 * w * sin(i), y + v + 4 * w, z + (13 + 4 * sin(i)) * w]);
+    if (i % 3 !== 1) m.oval(x + 2, y + 10.7, z + 2, 5.3, 1.8, 1.6, 0xffc381, 4, i);
+  }
+  for (let i = 0; i < stage * 5; i++) {
+    const a = i * 2.4, r = radius - 16 + 6 * sin(3.5 * i);
+    m.oval(r * cos(a), surface(r) + 1.4, r * sin(a), 6.5, 2.5, 2.8, i % 3 ? 0x56952a : 0xff9739, 4, -a + 1.1);
+  }
+  const rim = radius - 9;
+  for (let i = 0; i < stage; i++) m.strand(arc(0, surface(rim) - 0.1, 0, rim, i * 2.1 + 1.3, 0.22, 2.4, 3), 0xff9931);
+}
+
+function mushroomSlice(m, x, y, z, yaw, scale) {
+  let last;
+  for (const [u, width, tint] of [
+    [-22, 0, 0xaf5d2a], [-20, 7, 0xffd593], [-7, 5, 0xffedc2],
+    [-5, 19, 0x632810], [-1, 21, 0x74300f], [2, 20, 0xedaa61],
+    [8, 16, 0xffdea0], [14, 10, 0xf4a563], [17, 0, 0x8b421c],
+  ]) {
+    function p(w, v, color) {
+      return m.point(x + scale * (u * cos(yaw) + w * sin(yaw)), y + scale * (v + u * 0.16),
+        z + scale * (w * cos(yaw) - u * sin(yaw)), color);
+    }
+    const row = width ? [p(-width, -7, 0x69280e), p(-width, 3, 0x883b13), p(-width * 0.81, 5, tint),
+      p(0, 6, 0xffdc9a), p(width * 0.81, 5, tint), p(width, 3, 0x783718), p(width, -7, 0x682409),
+      p(0, -8, 0x652810)] : [p(0, 0, tint)];
+    if (last) m.join(last, row);
+    last = row;
+  }
+}
+
+function risotto(m, stage, radius, surface) {
+  const count = 99 * stage;
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.4 + 0.038 * sin(i * 10), r = (radius - 11) * Math.sqrt((i + 0.5) / count);
+    const x = r * cos(a) + 2 * sin(i * 13), z = r * sin(a) + 2 * cos(8 * i);
+    const y = surface(r) + 1.4 + 1.2 * cos(i * 7), yaw = 3 * sin(i * 98);
+    const tint = [0xf4bc70, 0xe6a64e, 0xf8c06b, 0xffd381, 0xffebb1][i % 5];
+    const length = 10 + 1.8 * sin(i * 6.71);
+    m.turn([[0, -1, 0xc78141], [1, 0, tint], [0, 1, 0xfff2c4]], 6,
+      (u, v, w) => {
+        const along = length * u * (1.4 - 0.4 * u * u);
+        return [x + along * cos(yaw) + 5.5 * w * sin(yaw), y + 4.9 * v + u, z + 5.5 * w * cos(yaw) - along * sin(yaw)];
+      });
+    const fleck = cos(9.5 * i + sin(6.7 * i));
+    if (fleck > 0.967) m.oval(x, y + 4.8, z, 6.4, 2.3, 3.2, 0x53971c, 4, i);
+    else if (fleck < -0.974) m.oval(x, y + 4.7, z, 2.3, 1.6, 1.5, 0x65270d, 4, i);
+    else if (Math.abs(fleck) < 0.09) m.oval(x, y + 2.6, z, 7, 4.5, 4, 0xb77538, 6, yaw);
+  }
+  for (let i = 0; i < stage * 2 + 1; i++) {
+    const a = 2.39 * i, r = (0.55 + 0.19 * sin(i * 4)) * radius;
+    const x = r * cos(a), y = surface(r) + 7.5, z = r * sin(a);
+    if (i % 2) mushroom(m, x, y + 3.8, z, 19 + 4 * sin(i), cos(i * 2) * 1.1, 9);
+    else mushroomSlice(m, x, y, z, 1.33 + a * 1.2, 1 + 0.15 * sin(i));
+  }
+}
+
+function bowlFood(m, stage, pasta, garnish = m) {
+  const h = 31 + 15 * stage, radius = 106 + 14 * stage;
+  const surface = r => h + (pasta ? 22 : 19) * (1 - (r / radius) ** 2);
+  sauce(m, h, radius, pasta, surface);
+  if (pasta) pomodoro(m, stage, radius, surface);
+  else risotto(m, stage, radius, surface);
+  const top = surface(0) + (pasta ? stage * 9 - 5.8 : 3);
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.17 + 0.34, length = 40 + 9 * cos(i * 3.7);
+    let last;
+    for (let j = 0; j <= 6; j++) {
+      const t = j / 6, u = length * t, curve = sin(t * PI);
+      const row = [-1, -0.21, -0.05, 0.05, 0.21, 1].map(side => {
+        const w = side * (1 + (14 + sin(3 * j + i)) * curve) + (i - 1) * 6 * curve;
+        const y = top + (6 + 4 * sin(i)) * t + curve * (10 - 6 * side * side) + 3.2 * side * curve;
+        const tint = Math.abs(side) < 0.1 ? 0xb1cf3f : side < 0 ? 0x5ea515 : 0x377c19;
+        return garnish.point(u * cos(a) - w * sin(a), y, -u * sin(a) - w * cos(a), tint);
+      });
+      if (last) garnish.join(row, last, false);
+      last = row;
+    }
+  }
 }
 
 // Reuse the served surfaces. Spread the cuts out on the iron and shallow
@@ -492,7 +639,8 @@ function panJuices(m, mesh, recipe, cuts, caps) {
   }
   for (const a of [-1.5, 0.9, 2.7]) m.strand(arc(0, wet ? 18 : 2.6, 0, wet ? 127 : 104, a, 0.52, wet ? 2.4 : 1.7, 4), 0xffd77b);
   const { position, normal } = mesh.geometry.attributes;
-  for (let i = 0; i < position.count; i += 13) {
+  const stride = wet ? 47 : 13;
+  for (let i = 0; i < position.count; i += stride) {
     if (normal.getY(i) < 0.62) continue;
     if (!wet && !cuts.some(cut => i >= cut.start && i < cut.marks)) continue;
     const x = 1000 * position.getX(i), y = 1000 * position.getY(i), z = 1000 * position.getZ(i);

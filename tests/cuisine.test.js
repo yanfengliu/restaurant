@@ -99,7 +99,8 @@ test('menu portions decrease in discrete steps without changing the plate or bow
       const current = measure(dish);
       assert.equal(current.size.x, size.x);
       assert.equal(current.size.z, size.z);
-      assert.ok(current.triangles > previous && current.triangles < 2000, id);
+      const budget = id === 'pasta' || id === 'risotto' ? 7000 : 2000;
+      assert.ok(current.triangles > previous && current.triangles < budget, id);
       assert.equal(dish.children.length, id === 'burger' && remaining ? 2 : 1);
       previous = current.triangles;
     }
