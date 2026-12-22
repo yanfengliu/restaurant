@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { dressCharacter, configureCharacterMaterial } from './wardrobe.js';
+import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
 import asset from './assets/character.json' with { type: 'json' };
 
 const clamp = THREE.MathUtils.clamp;
@@ -39,6 +40,34 @@ export function appearanceKey(data, isStaff) {
   return JSON.stringify([isStaff, isStaff ? null : data.id, data.name, skills?.cooking, skills?.speed, skills?.clumsiness]);
 }
 
+// A power grip for each hand, independent of the eyes and mouth. Bend a
+// finger along an arc of about 27 mm radius, carrying the thickness around
+// the knuckle rather than just shortening its end. The thumb opposes it.
+function grasp(outfit, side) {
+  const delta = new Float32Array(outfit.positions.length);
+  const bone = names['hand' + side];
+  for (let i = 0; i < outfit.skinIndex.length; i += 4) {
+    if (outfit.skinIndex[i] !== bone) continue;
+    const j = i * 0.75;
+    const x = Math.abs(outfit.positions[j]), y = outfit.positions[j + 1], z = outfit.positions[j + 2];
+    if (y > 0.78) continue;
+    if (x < 0.307) {
+      const t = smooth(0.78 - y, 0, 0.061);
+      delta[j] = (side === 'R' ? 1 : -1) * t * 0.031;
+      delta[j + 1] = t * 0.025;
+      delta[j + 2] = t * 0.035;
+    } else if (y < 0.739) {
+      const arc = 0.739 - y, r = 0.0275;
+      const thickness = z - 0.036;
+      const angle = arc / r;
+      delta[j] = (0.35 - x) * 0.204 * (side === 'R' ? 1 : -1) * smooth(arc, 0, 0.08);
+      delta[j + 1] = arc + Math.sin(angle) * (thickness - r);
+      delta[j + 2] = (r - thickness) * (1 - Math.cos(angle));
+    }
+  }
+  return new THREE.BufferAttribute(delta, 3);
+}
+
 export function createCharacter(data, isStaff = true) {
   const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
   const seed = [...String(data.name || data.id || 'Guest')].reduce((sum, c) => sum + c.charCodeAt(0), 0);
@@ -55,6 +84,7 @@ export function createCharacter(data, isStaff = true) {
   geometry.morphAttributes.position = [
     new THREE.Float32BufferAttribute(outfit.blink, 3),
     new THREE.BufferAttribute(outfit.jaw, 3),
+    grasp(outfit, 'L'), grasp(outfit, 'R'),
   ];
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   configureCharacterMaterial(material);
@@ -194,6 +224,10 @@ function groundCharacter(group, support) {
 
 // Solve contacts in the actor's frame, then put the wrists back under the
 // skinned armature. The same palm anchors drive utensils and actual tableware.
+const nib = new THREE.Vector3(-0.012, -0.093, 0).applyAxisAngle(front, pencilAngle);
+// The 6 mm barrel touches the posed thumb, index and middle finger.
+const pinch = new THREE.Vector3(-0.012, -0.028, 0.025);
+const padRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), padAngle);
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
 const rimDistance = 0.157, rimRise = 0.054;
@@ -330,8 +364,19 @@ function serviceArms(group, heading, forward, distance, service) {
       reach(group, flip ? 'L' : 'R', weight, toolHand, flip ? right : left, forward);
     }
     if (active === 'write') {
-      reach(group, 'L', weight, new THREE.Vector3(-0.093, 1.135, 0.332), up, forward);
-      reach(group, 'R', weight, new THREE.Vector3(0.02 + Math.sin(26 * clock) * 0.024, 1.21, 0.355 + wave * 0.018), left, forward);
+      const pad = new THREE.Vector3(-0.093, 1.135 + wave * 0.005, 0.332);
+      reach(group, 'L', weight, pad, up, forward);
+      const anchor = group.worldToLocal(u.palms.L.clone().applyMatrix4(u.bones.handL.matrixWorld));
+      // Two short strokes. Raise the lead while crossing to the next line.
+      const t = action === 'write' ? progress : 1.5;
+      const first = smooth(t, 0.586, 0.929), second = smooth(t, 1.074, 1.363);
+      const across = smooth(t, 0.945, 1.066);
+      const jump = 1 - smooth(t, 0.486, 0.583) + Math.sin(Math.PI * across) + smooth(t, 1.365, 1.49);
+      const px = -0.036 + 0.092 * (first - across) + 0.068 * second;
+      const pz = 0.022 - 0.043 * across + 0.007 * Math.sin(66 * t);
+      const target = new THREE.Vector3(px, paperHeight + 0.022 * jump, pz).applyQuaternion(padRotation).add(anchor);
+      m.writing = { first, second, target };
+      reach(group, 'R', smooth(weight, 0.04, 0.79), target.clone().sub(nib).sub(pinch), left, forward);
     }
     if (active === 'clean') {
       reach(group, 'L', weight, new THREE.Vector3(-0.16, 1.005, 0.52 - 0.025 * wave), down, forward);
@@ -434,6 +479,24 @@ function animateTools(group) {
     tool.position.copy(u.palms[side]).applyMatrix4(bone.matrixWorld);
     group.worldToLocal(tool.position);
     tool.scale.setScalar(smooth(m.actionWeight, 0.08, 0.55));
+    if (tool.name === 'write' && m.writing) {
+      const { first, second, target } = m.writing;
+      if (side === 'R') {
+        const size = smooth(m.actionWeight, 0.74, 0.94);
+        tool.visible = size > 0;
+        tool.position.copy(target).addScaledVector(nib, -1);
+        tool.position.y += 0.031 * (1 - size);
+        tool.scale.setScalar(size);
+      } else {
+        for (const line of tool.userData.lines) {
+          const t = line.userData.row ? second : first;
+          const width = (line.userData.row ? 0.068 : 0.092) * t;
+          line.visible = t > 0;
+          line.scale.x = width;
+          line.position.x = -0.036 + width / 2;
+        }
+      }
+    }
     if (tool.name === 'eat') {
       const t = m.bite;
       tool.rotation.set(0.36 - 0.97 * t, -0.59 - 1.36 * t, 0, 'YXZ');
@@ -687,6 +750,24 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   groundCharacter(group, support);
   serviceArms(group, heading, forward, tableDistance, service);
   group.updateMatrixWorld(true); u.skeleton.update();
+  const grasping = u.mesh.morphTargetInfluences;
+  const w = motion.actionWeight, hold = motion.gesture;
+  const relaxed = service && !motion.carry && !motion.touch ? 0.145 * (1 - w) : 0;
+  let gripL = relaxed, gripR = relaxed;
+  if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
+  if (hold === 'eat') gripR = 0.905 * w;
+  if (hold === 'prep' || hold === 'cook') {
+    if (hold === 'cook' && motion.flip) gripL = w * 0.85;
+    else gripR = w * 0.85;
+  }
+  if (hold === 'sandwich') gripL = gripR = 0.31 * w;
+  if (hold === 'menu') gripL = gripR = 0.35 * w;
+  if (hold === 'wash' || hold === 'clean') gripR = 0.46 * w;
+  if (service?.chairGrip) {
+    if (service.chairGrip.side === 'L') gripL = 0.47 * service.chairGrip.weight;
+    else gripR = 0.47 * service.chairGrip.weight;
+  }
+  grasping[2] = gripL; grasping[3] = gripR;
   animateTools(group);
   u.carried.visible = carrying;
   if (carrying) {

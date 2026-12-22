@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { RECIPES } from './catalog.js';
 
+export const padAngle = -0.27, pencilAngle = -1.02;
+export const paperHeight = 0.0455;
+
 // All offsets are metres from the palm. Local +Z points away from the actor.
 export function createUtensils({ box, cyl, softBox, material, palette }) {
   const { steel, darkwood, enamel, brass, cream, white } = palette;
@@ -18,14 +21,22 @@ export function createUtensils({ box, cyl, softBox, material, palette }) {
     }
     if (staff) {
       const pad = hand('write', 'L');
-      pad.rotation.x = -0.27;
+      pad.rotation.x = padAngle;
       softBox(pad, 0.168, 0.018, 0.213, 0.005, enamel, 0, 0.029, 0);
       box(pad, 0.152, 0.007, 0.19, white, 0, 0.042, 0);
       box(pad, 0.061, 0.012, 0.023, brass, 0, 0.049, 0.088);
+      pad.userData.lines = [0, 1].map(row => {
+        const line = box(pad, 1, 0.0008, 0.003, palette.deep, 0, paperHeight + 0.0004, 0.022 - 0.043 * row);
+        line.userData.row = row;
+        line.visible = false;
+        return line;
+      });
       const pencil = hand('write');
-      pencil.rotation.z = -0.8;
+      pencil.rotation.z = pencilAngle;
       cyl(pencil, 0.006, 0.147, material('#a52b1d'), -0.012, 0, 0, 6);
-      cyl(pencil, 0.001, 0.02, darkwood, -0.012, -0.083, 0, 6, 0.006);
+      cyl(pencil, 0.002, 0.016, palette.lightwood, -0.012, -0.081, 0, 6, 0.006);
+      cyl(pencil, 0.00055, 0.004, palette.black, -0.012, -0.091, 0, 6, 0.002);
+      cyl(pencil, 0.0066, 0.012, brass, -0.012, 0.066, 0, 8);
 
       const spatula = hand('cook');
       spatula.rotation.order = 'YXZ';
