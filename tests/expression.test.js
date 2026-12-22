@@ -102,10 +102,10 @@ test('writing puts the actual nib on the paper, lifts to change line and curls t
     const shaft = pencil.children[0];
     const gap = [Infinity, Infinity];
     for (let j = 0; j < position.count; j++) {
-      if (skinIndex.getX(j) !== bone || position.getX(j) >= 0.33) continue;
+      if (skinIndex.getX(j) !== bone || position.getX(j) <= 0.37) continue;
       shaft.worldToLocal(u.mesh.localToWorld(u.mesh.getVertexPosition(j, p)));
       if (Math.abs(p.y) > shaft.geometry.parameters.height / 2) continue;
-      const digit = position.getX(j) < 0.307 ? 0 : 1;
+      const digit = position.getX(j) > 0.393 ? 0 : 1;
       gap[digit] = Math.min(gap[digit], Math.hypot(p.x, p.z));
     }
     for (const distance of gap) assert.ok(Math.abs(distance - shaft.geometry.parameters.radiusBottom) < 0.002);

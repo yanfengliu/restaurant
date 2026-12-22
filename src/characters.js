@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { dressCharacter, configureCharacterMaterial } from './wardrobe.js';
+import { bitePose } from './cutlery.js';
 import { padAngle, pencilAngle, paperHeight } from './serviceProps.js';
 import asset from './assets/character.json' with { type: 'json' };
 
@@ -51,9 +52,9 @@ function grasp(outfit, side) {
     const j = i * 0.75;
     const x = Math.abs(outfit.positions[j]), y = outfit.positions[j + 1], z = outfit.positions[j + 2];
     if (y > 0.78) continue;
-    if (x < 0.307) {
+    if (x > 0.393) {
       const t = smooth(0.78 - y, 0, 0.061);
-      delta[j] = (side === 'R' ? 1 : -1) * t * 0.031;
+      delta[j] = (side === 'R' ? -1 : 1) * t * 0.031;
       delta[j + 1] = t * 0.025;
       delta[j + 2] = t * 0.035;
     } else if (y < 0.739) {
@@ -226,7 +227,7 @@ function groundCharacter(group, support) {
 // skinned armature. The same palm anchors drive utensils and actual tableware.
 const nib = new THREE.Vector3(-0.012, -0.093, 0).applyAxisAngle(front, pencilAngle);
 // The 6 mm barrel touches the posed thumb, index and middle finger.
-const pinch = new THREE.Vector3(-0.012, -0.028, 0.025);
+const pinch = new THREE.Vector3(-0.0345, 0.0086, 0.03);
 const padRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), padAngle);
 const down = new THREE.Vector3(0, -1, 0);
 const crossBody = new THREE.Vector3(1, 0, 0);
@@ -270,12 +271,13 @@ function serviceArms(group, heading, forward, distance, service) {
   const left = right.clone().negate();
   m.bite = 0;
   m.sandwich = null;
+  m.fork = null;
   m.scoop = null;
   if (m.seated > 0.001) {
     const edge = Math.max(0.35, distance - 0.43);
     const palmLeft = new THREE.Vector3(-0.25, 0.868, edge);
     const palmRight = new THREE.Vector3(0.25, 0.868, edge);
-    let angle = 0;
+    let angle = 0, recover = 0;
     if (service) {
       const restTime = Math.sin(2.3 * clock + u.seed);
       palmLeft.set(-0.19 - 0.016 * restTime, 0.894, edge + 0.018);
@@ -301,21 +303,28 @@ function serviceArms(group, heading, forward, distance, service) {
         m.bite = lift;
         m.sandwich = center;
       }
-      if (active === 'eat') {
-        // Pause at the plate, lift to the face, then chew before the next bite.
-        const lift = (smooth(phase, 0.18, 0.44) - smooth(phase, 0.57, 0.85)) * weight;
-        const mouth = mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld);
-        group.worldToLocal(mouth);
-        const plate = new THREE.Vector3(0.115, 0.97 + 0.014 * wave, distance - 0.43 + 0.018 * restTime);
-        palmRight.lerp(plate, weight);
-        palmRight.lerp(mouth.add(new THREE.Vector3(0.118, -0.10, 0.048)), lift);
-        palmRight.x += Math.sin(lift * Math.PI) * 0.071;
-        m.bite = lift; angle = 0.85 * weight;
+      if (action === 'eat' && service.meal) {
+        const mouth = group.worldToLocal(mouthInHead.clone().applyMatrix4(u.bones.head.matrixWorld));
+        const fork = bitePose(service.meal, progress, distance, mouth);
+        m.bite = fork.lift;
+        m.fork = fork;
+        // Close on the handle before lifting it from the linen.
+        const take = smooth(progress, 0.05, 0.431) * smooth(service.meal.duration - progress, 0, 0.134);
+        fork.take = take;
+        palmRight.lerp(fork.palm, take);
+        palmRight.y += Math.sin(take * Math.PI) * (progress < 1 ? 0.053 : 0.027);
       }
-      if (active === 'accept') {
-        // Withdraw both hands to make room for the incoming plate.
-        palmLeft.lerp(new THREE.Vector3(-0.162, 0.689, 0.206), weight);
-        palmRight.lerp(new THREE.Vector3(0.145, 0.7, 0.228), weight);
+      if (action === 'accept' || (service.meal && progress < 0.337)) {
+        // Clear the edge horizontally before dropping to the lap. Reversing
+        // this path lifts the fingertips above the timber ahead of the reach.
+        const clear = service.meal ? 1 - smooth(progress, 0, 0.337) : smooth(service.receiving ?? 0.41, 0, 0.41);
+        const withdraw = smooth(clear, 0, 0.62), lower = smooth(clear, 0.49, 1);
+        recover = 0.61 * withdraw * (1 - lower);
+        for (const hand of [palmLeft, palmRight]) {
+          hand.x = THREE.MathUtils.lerp(hand.x, Math.sign(hand.x) * 0.156, withdraw);
+          hand.z = THREE.MathUtils.lerp(hand.z, 0.203, withdraw);
+          hand.y = THREE.MathUtils.lerp(hand.y, 0.712, lower) + 0.037 * Math.sin(Math.PI * withdraw);
+        }
       }
       if (active === 'menu') {
         palmLeft.lerp(new THREE.Vector3(-0.135, 1.015, 0.437), weight);
@@ -327,8 +336,17 @@ function serviceArms(group, heading, forward, distance, service) {
     palmLeft.lerp(new THREE.Vector3(-0.219, 0.912, 0.238), tuck);
     palmRight.lerp(new THREE.Vector3(0.219, 0.912, 0.238), tuck);
     const twoHands = active === 'menu' || active === 'sandwich';
-    reach(group, 'L', m.seated, palmLeft, down.clone().lerp(right, twoHands ? angle : 0).normalize(), forward);
-    reach(group, 'R', m.seated, palmRight, down.clone().lerp(left, angle).normalize(), forward);
+    const supporting = down.clone().lerp(right, twoHands ? angle : 0).normalize();
+    if (recover) supporting.applyAxisAngle(right, -recover);
+    reach(group, 'L', m.seated, palmLeft, supporting, forward);
+    const normal = down.clone().lerp(left, angle).normalize();
+    const dir = forward.clone();
+    if (m.fork) {
+      normal.lerp(m.fork.normal.applyQuaternion(heading), m.fork.take).normalize();
+      dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
+    }
+    if (recover) normal.applyAxisAngle(right, -recover);
+    reach(group, 'R', m.seated, palmRight, normal, dir);
   }
   if (service?.chairGrip) {
     const grip = service.chairGrip;
@@ -496,10 +514,6 @@ function animateTools(group) {
           line.position.x = -0.036 + width / 2;
         }
       }
-    }
-    if (tool.name === 'eat') {
-      const t = m.bite;
-      tool.rotation.set(0.36 - 0.97 * t, -0.59 - 1.36 * t, 0, 'YXZ');
     }
     if (tool.name === 'cook') {
       tool.rotation.y = (m.flip ? 1 : -1) * (0.056 + 0.121 * Math.cos(m.clock * 5.3));
@@ -755,7 +769,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   const relaxed = service && !motion.carry && !motion.touch ? 0.145 * (1 - w) : 0;
   let gripL = relaxed, gripR = relaxed;
   if (hold === 'write') { gripL = w * 0.074; gripR = 0.979 * w; }
-  if (hold === 'eat') gripR = 0.905 * w;
+  if (motion.fork) gripR = 0.905 * motion.fork.grip;
   if (hold === 'prep' || hold === 'cook') {
     if (hold === 'cook' && motion.flip) gripL = w * 0.85;
     else gripR = w * 0.85;

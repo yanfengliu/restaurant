@@ -544,5 +544,35 @@ export function createCuisine({ addMesh, material }) {
     });
   }
 
-  return { wareModel, ingredientModel, burgerParts };
+  // A single low-cost bite for the tines, in the same palette as the
+  // actual plate. It never appears on the approach or the return stroke.
+  function morsel(parent, recipe) {
+    const m = new Sculpture();
+    if (recipe === 'pasta') {
+      for (let i = -1; i <= 1; i++) {
+        m.strand(Array.from({ length: 14 }, (_, j) => {
+          const a = j * 0.81;
+          return [Math.sin(a) * 11, 6 + Math.cos(a) * 9, i * 7 + j - 7, j === 0 || j === 13 ? 0 : 4.5];
+        }), i === 0 ? 0xe66a21 : 0xffb434, 5);
+      }
+      m.oval(7, 9, 6, 9, 7, 11, 0xb7230e, 6);
+    } else if (recipe === 'risotto') {
+      for (let i = 0; i < 9; i++) m.oval(Math.cos(i * 2.4) * 9, 3 + i, Math.sin(i * 2.4) * 9,
+        7, 4, 5, i % 2 ? 0xffdd8c : 0xe8ad66, 5, i * 2.4);
+      mushroom(m, 2, 13, 1, 10, 0.25, 5);
+    } else if (recipe === 'salad') {
+      for (const side of [-1, 1]) leaf(m, 0, 1, 0, side * 1.36, 21, 13, 12);
+      tomato(m, 0, 9, 0, 11);
+    } else if (recipe === 'fries') {
+      m.block(4, 5, 0, 51, 9, 10, 0xd88c2e, 0xffbf32, 0.3, -3);
+    } else {
+      m.block(0, 6, 0, 24, 17, 18, 0xb95b37, 0x8c401e, 0.08);
+      m.block(0, 15, 0, 17, 2, 2, 0x521e14, 0x77311a, 0.45);
+    }
+    const bite = addMesh(parent, m.geometry(), finish);
+    bite.visible = false;
+    bite.userData.recipe = recipe;
+    return bite;
+  }
+  return { wareModel, ingredientModel, burgerParts, morsel };
 }

@@ -750,7 +750,7 @@ function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve })
     const shadow = 0.16 * Math.max(0, -outside) * blend(1040, 1250, y) * (1 - blend(1250, 1340, y));
     const hue = shade(c, 0.96 + fold - shadow + outside * 0.048);
     const drape = (y < 1250 ? 0.14 : -0.10) * r * outside * blend(810, 880, y);
-    const thickness = pad ? pad * z - 6 * outside * (1 - blend(740, 820, y)) : z * shape * (cloth ? 1.04 : 1);
+    const thickness = pad ? pad * z + 6 * outside * (1 - blend(740, 820, y)) : z * shape * (cloth ? 1.04 : 1);
     return [s * (center - 5 * blend(1180, 1330, y)) + x * shape, y + drape + 5 * crease, depth + thickness, hue, 'sleeve'];
   });
 }
@@ -825,6 +825,8 @@ function guestOutfit({ surface, oval, strand }, { shirt, cut, broad, formal }) {
 }
 
 function fingertips({ surface, strand }, { skin }) {
+  // In the open bind pose the palms face forward, so a thumb belongs
+  // on the outboard edge. The nails sit on the back of each curl.
   // Keep the support plane at 26 mm anterior to each palm. Knuckles and pads
   // follow the existing hand bone and curl into the plane towards the tips.
   const warm = tint(skin, new Color('#df7560'), 0.22);
@@ -836,7 +838,7 @@ function fingertips({ surface, strand }, { skin }) {
       surface(6, 6, (i, u) => {
         if (i === 0 && u) return null;
         const r = width * [0, 0.79, 0.92, 0.99, 1.09, 0.83][i];
-        const center = 350 + (x - 350) * [1.21, 1.2, 1.17, 1.06, 0.90, 0.75][i];
+        const center = 350 - (x - 350) * [1.21, 1.2, 1.17, 1.06, 0.90, 0.75][i];
         const y = [tip, tip + 4, tip + 15, tip + 33, 716, 744][i];
         const depth = z + [12, 9, 4, 0, -2, -5][i] + (x > 370 && i < 2 ? 6 : 0);
         const a = tau * u;
@@ -845,8 +847,8 @@ function fingertips({ surface, strand }, { skin }) {
         return [s * center + r * sin(a), y, depth + r * 1.16 * cos(a), color, bone];
       });
     }
-    strand([[319 * s, 784, 41, 12], [301 * s, 762, 44, 15], [293 * s, 738, 47, 13],
-      [293 * s, 721, 50, 10], [298 * s, 714, 52, 0]], warm, 0.90, 6, bone);
+    strand([[381 * s, 784, 41, 12], [399 * s, 762, 44, 15], [407 * s, 738, 47, 13],
+      [407 * s, 721, 50, 10], [402 * s, 714, 52, 0]], warm, 0.90, 6, bone);
   }
 }
 

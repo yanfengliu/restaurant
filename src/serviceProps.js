@@ -68,10 +68,6 @@ export function createUtensils({ box, cyl, softBox, material, palette }) {
         box(page, 0.068, 0.002, 0.012, palette.red, x, 0.013, 0.065);
         for (let i = 0; i < 4; i++) box(page, i % 2 ? 0.083 : 0.102, 0.002, 0.004, palette.wood, x, 0.013, 0.03 - 0.023 * i);
       }
-      const fork = hand('eat');
-      softBox(fork, 0.014, 0.009, 0.153, 0.004, steel, 0, 0, 0.047);
-      box(fork, 0.026, 0.004, 0.017, steel, 0, 0, 0.129);
-      for (const i of [-1, 0, 1]) box(fork, 0.004, 0.004, 0.033, steel, 0.01 * i, 0, 0.153);
     }
     group.userData.tools = tools;
   };

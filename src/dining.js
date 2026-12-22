@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { linen, setFork } from './cutlery.js';
 import { brush } from './finishes.js';
 
 const TAU = 2 * Math.PI;
@@ -130,20 +131,19 @@ export function diningRoom({ material, painted, palette: p, box, softBox, cyl, a
     mat.position.y = 0.842;
     parent.add(mat);
     // Keep the central 0.36 m clear for service. The napkin is folded
-    // under the fork, outside the plate ring on the left of each setting.
+    // under the fork, on the same side as the diner's working hand.
     const napkin = new THREE.Group();
-    napkin.position.set(simple ? 0.277 : 0.252, 0, simple ? 0.305 : 0.281);
+    const fold = linen(simple);
+    napkin.position.set(fold.x, 0, fold.z);
     mat.add(napkin);
     const weave = material('#fff1d6');
     slab(napkin, 0.097, 0.009, 0.228, 0.007, 0.003, weave, 0, 0.005, 0, 2);
     for (const dx of [-0.031, 0.031]) box(napkin, 0.004, 0.0017, 0.226, p.sage, dx, 0.01, 0);
-    softBox(napkin, 0.016, 0.008, 0.143, 0.004, p.steel, 0, 0.014, 0.018);
-    box(napkin, 0.026, 0.004, 0.024, p.steel, 0, 0.016, -0.056);
-    for (const x of [-0.011, 0, 0.011]) box(napkin, 0.004, 0.004, 0.036, p.steel, x, 0.017, -0.082);
+    setFork(mat, simple, { softBox, box, palette: p });
     if (simple) return;
-    softBox(mat, 0.018, 0.012, 0.094, 0.006, walnut, -0.251, 0.007, 0.333);
-    box(mat, 0.013, 0.004, 0.105, p.steel, -0.25, 0.004, 0.237);
-    const x = -0.258, z = 0.093;
+    softBox(mat, 0.018, 0.012, 0.094, 0.006, walnut, 0.251, 0.007, 0.333);
+    box(mat, 0.013, 0.004, 0.105, p.steel, 0.25, 0.004, 0.237);
+    const x = 0.258, z = 0.093;
     const glass = turned(mat, [[0.001, 0.001], [0.038, 0.001], [0.041, 0.012], [0.046, 0.116],
       [0.043, 0.116], [0.038, 0.018], [0.001, 0.018]], p.glass, x, 0, z, 16);
     glass.castShadow = false;
@@ -176,6 +176,7 @@ export function diningRoom({ material, painted, palette: p, box, softBox, cyl, a
     const center = new THREE.Group();
     center.position.y = 0.842;
     g.add(center);
+    if (seats.length >= 3) center.scale.set(0.63, 0.51, 0.63);
     flowerSpray(center, random, color);
     for (const yaw of seats) place(g, yaw, seats.length >= 3);
   }

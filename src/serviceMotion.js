@@ -69,7 +69,7 @@ export function mealCycle(guest) {
   const interval = duration / cycles;
   const completed = Math.min(cycles, Math.floor(guest.timer / interval));
   const portion = Math.ceil(3 * (cycles - completed) / cycles);
-  return { interval, portion };
+  return { interval, portion, duration, recipe: guest.mealRecipeId };
 }
 
 const facingDiner = new Quaternion(0, 1, 0, 0);
@@ -168,7 +168,7 @@ export function servicePlan(game, actor, findObject, findWare) {
     plan.tableDistance = Math.hypot(table.x - actor.x, table.z - actor.z);
     if (actor.state === 'waiting') plan.action = 'menu';
     if (actor.state === 'eating') {
-      plan.action = actor.mealRecipeId === 'burger' ? 'sandwich' : 'eat';
+      plan.action = !actor.mealRecipeId ? '' : actor.mealRecipeId === 'burger' ? 'sandwich' : 'eat';
       plan.meal = mealCycle(actor);
     }
     plan.waiter = game.staff.find(s => s.guestId === actor.id && !s.path.length && !s.blocked);
@@ -405,6 +405,8 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   return approachSeat(u, {
     x: s.x + passX + stepX, z: s.z + passZ + stepZ, heading: yaw,
     seated, tableDistance: plan.tableDistance, moving: s.moving && !seated,
-    service: { clock, progress, gaze, conversation, action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
+    service: { clock, progress, gaze, conversation,
+      receiving: action === 'accept' ? plan.waiter.timer + fraction : undefined,
+      action, touch, handoff, brace, corner, sink, basin: washing, vessel: plan.vessel, meal: plan.meal, flip: plan.flip, rack: plan.rack },
   }, progress, reset);
 }

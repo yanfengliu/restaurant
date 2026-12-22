@@ -7,6 +7,7 @@ import { botany } from './botany.js';
 import { architecture, cutWall, elevations, fixtures, sunlightShell } from './architecture.js';
 import { daylight } from './daylight.js';
 import { workshop } from './workshop.js';
+import { forkName, moveFork } from './cutlery.js';
 import { diningRoom } from './dining.js';
 import { createRinse } from './rinse.js';
 import { basin, cabinetSlots, hoodLift, kitchen, pass, rackPose, rackSlots } from './kitchen.js';
@@ -140,7 +141,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  const { ingredientModel, wareModel, burgerParts } = createCuisine({ addMesh, material });
+  const { ingredientModel, wareModel, burgerParts, morsel } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -492,16 +493,35 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       stow.set(actor.id, { location, rack });
     }
   }
-  const chairs = [];
-  let syncChairs;
+  const chairs = [], forks = [];
+  const settingsInUse = new Map();
+  let syncChairs, syncForks;
   function syncService(reset) {
     hearth.update(game, objects, reset);
     rinse.sync(game.staff, objects, game.supplies?.ware);
     stageReturns();
     const occupied = new Map();
+    settingsInUse.clear();
     for (const group of actors) {
       const u = group.userData;
       u.plan = servicePlan(game, u.data, findObject, findWare);
+      const recipe = u.plan.action === 'eat' && u.plan.meal.recipe;
+      if (u.morsel && u.morsel.userData.recipe !== recipe) {
+        group.remove(u.morsel);
+        u.morsel.geometry.dispose();
+        geometries.delete(u.morsel.geometry);
+        u.morsel = null;
+      }
+      if (recipe && u.plan.seat) {
+        const table = objects.get(u.data.tableId);
+        const { fx, fz } = u.plan.seat;
+        const fork = table?.getObjectByName(forkName(Math.atan2(-fx, -fz) - table.rotation.y));
+        if (fork) {
+          u.plan.meal.compact = fork.userData.compact;
+          settingsInUse.set(fork, group);
+          u.morsel ??= morsel(group, recipe);
+        }
+      }
       const target = stow.get(u.data.id);
       if (target && u.plan.dish) {
         u.plan.dish = target.location;
@@ -565,6 +585,21 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       }
     }
     if (moved) syncChairs();
+    let forkMoved = false;
+    for (const fork of forks) {
+      const owner = settingsInUse.get(fork);
+      if (moveFork(fork, owner)) forkMoved = true;
+      const u = owner?.userData;
+      if (!u?.morsel) continue;
+      const pose = u.motion.fork;
+      u.morsel.visible = pose?.mouthful > 0.02;
+      if (u.morsel.visible) {
+        u.morsel.position.set(0, 0, 0.151).applyQuaternion(pose.rotation).add(pose.position);
+        u.morsel.quaternion.copy(pose.rotation);
+        u.morsel.scale.setScalar(pose.mouthful);
+      }
+    }
+    if (forkMoved) syncForks();
     openings.draw(actors, time);
   }
   function syncTableProps() {
@@ -710,7 +745,15 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         syncChairs = batches.repeat('seating', upholstery);
         contactField(occlusion.image, game.objects, objects);
         occlusion.needsUpdate = true;
-        batches.replace('furnishings', furnishings, skipContents);
+        forks.length = 0;
+        for (const table of furnishings) {
+          if (table.userData.data.type !== 'table') continue;
+          for (const place of table.children) for (const part of place.children) {
+            if (part.name.startsWith('fork-')) forks.push(part);
+          }
+        }
+        syncForks = batches.repeat('cutlery', [forks]);
+        batches.replace('furnishings', furnishings, node => skipContents(node) || node.name.startsWith('fork-'));
       }
       if (appliancesDirty) {
         machines.length = 0;
@@ -771,7 +814,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     if(!source)return model(data.type,data.color);
     const group=source.clone(true);
     group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);group.visible=true;
-    group.traverse(node=>{if(node.geometry){node.geometry=node.geometry.clone();geometries.add(node.geometry);}});
+    group.traverse(node => {
+      if (node.name.startsWith('fork-')) moveFork(node);
+      if (node.geometry) { node.geometry = node.geometry.clone(); geometries.add(node.geometry); }
+    });
     return group;
   }
   function rebuildGhost() {
