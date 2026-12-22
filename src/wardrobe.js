@@ -12,9 +12,26 @@ const shade = (a, factor) => a.clone().multiplyScalar(factor);
 const ink = new Color('#251f27'), linen = new Color('#fff4da'), brass = new Color('#edb654');
 const skinTones = ['#cd8e6e', '#f0b88f', '#905940', '#eec3a0', '#ac6e51', '#754739', '#db9b7a', '#ba7955'];
 const hairTones = ['#4e3128', '#352830', '#a45134', '#2a2431', '#905b40', '#c68e54', '#756761', '#563933'];
-const knits = ['#ab5039', '#37716b', '#e19a3f', '#567699', '#78435c', '#758658', '#d86c51', '#425474'];
-const jackets = ['#343d53', '#486052', '#523c50', '#745144'];
-const trousers = ['#354351', '#755748', '#455063', '#a47655', '#354647', '#4a3a45'];
+// Different-length cycles keep guests with nearby ticket numbers distinct,
+// even with repeated names. The face continues to use the name and id hash.
+// Each entry pairs a shirt with a trouser colour chosen in the same light.
+const separates = [
+  [0x9d4836, 0x304552], [0x274f62, 0x996944], [0xd79840, 0x4a3740], [0x5a788c, 0x55463a],
+  [0x567952, 0x2e414f], [0x87344a, 0x755748], [0xe1b180, 0x3f465b], [0x1c6674, 0x996d4b],
+  [0x475382, 0x6b4d3d], [0x945b3b, 0x38415a], [0x4c765d, 0x413d46], [0xe57955, 0x3c5259],
+  [0x365782, 0x88705b], [0x99772f, 0x264346], [0x82415a, 0x493837], [0x679d99, 0x3d4761],
+  [0xcf613c, 0x3d4340], [0x406249, 0xa87d50], [0x77638c, 0x374053], [0xc88857, 0x314644],
+  [0xb98541, 0x364050], [0x9c3947, 0x334659], [0x4b4b77, 0x947357],
+];
+
+// Panel codes also identify the weave in the material hook.
+const oxford = 1, check = 2, breton = 3, chevron = 4, chalk = 5, fleece = 6, pique = 7;
+const canvas = 8, twill = 9, leather = 10, trainer = 11, rib = 12, tunic = 13, stripe = 14;
+const outfits = [
+  [0, stripe], [5, chalk], [1, breton], [4, check], [2, fleece], [4, chevron],
+  [0, check], [3, pique], [3, oxford], [1, chevron], [0, oxford],
+];
+const shoes = [0x483633, 0xb47541, 0xf1debd, 0x7c4433, 0x394556, 0x533134, 0xd3c8ad];
 const irises = ['#658598', '#4b867b', '#956244', '#6e4838', '#725e42'];
 
 // An application gets a new id when hired. Its name and skills are stable,
@@ -25,8 +42,7 @@ function styleFor(data, staff) {
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619) >>> 0;
   if (!staff) {
-    // Mix the high bits as well. Adjacent visitor numbers should not all
-    // select the same shirt even when several guests have the same name.
+    // Mix the high bits too, so repeated names can have different features.
     hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
     hash = (hash ^ (hash >>> 16)) >>> 0;
   }
@@ -40,14 +56,21 @@ function styleFor(data, staff) {
   const skin = new Color(skinTones[foundingChef ? 0 : server ? 1 : steward ? 2 : (hash >>> 3) % 8]);
   const hair = new Color(hairTones[foundingChef || steward ? 1 : server ? 2 : (hash >>> 7) % 8]);
   if (mature) hair.lerp(new Color('#c3b6a4'), 0.31 + (hash % 3) * 0.26);
-  const cut = (hash >>> 22) % 6, formal = !staff && cut === 5;
-  const top = staff ? (steward ? '#d99036' : '#ffefd4') : formal ? jackets[(hash >>> 11) % jackets.length] : knits[(hash >>> 11) % knits.length];
+  const serial = Number(String(data.id).split('-').pop());
+  const ticket = Number.isSafeInteger(serial) && serial > 0 ? serial : hash;
+  const [cut, weave] = staff ? [0, tunic] : outfits[ticket % outfits.length];
+  const formal = !staff && cut === 5;
+  const [top, bottom] = separates[ticket % separates.length];
+  const shirt = new Color(staff ? (steward ? '#d99036' : '#ffefd4') : top);
+  if (formal) shirt.lerp(ink, 0.67);
+  const footwear = ticket % shoes.length;
+  const casual = !staff && !formal && (footwear === 2 || footwear === 4 || footwear === 6 || cut === 2);
   const apron = server ? '#1a6459' : steward ? '#903f2f' : ['#2a494c', '#8e3932', '#2d5367'][(hash >>> 16) % 3];
   return {
-    staff, chef, style, skin, hair, cut, mature, formal, apron: new Color(apron), shirt: new Color(top),
+    staff, chef, style, skin, hair, cut, mature, formal, apron: new Color(apron), shirt, weave, casual,
     longSleeve: !staff && ![0, 3].includes(cut),
-    trousers: new Color(staff ? '#293844' : formal ? top : trousers[(hash >>> 20) % trousers.length]),
-    shoe: new Color(staff || formal ? '#372933' : (hash & 1024) ? '#543733' : '#ddd2ba'),
+    trousers: formal ? shirt.clone() : new Color(staff ? 0x293844 : bottom),
+    shoe: new Color(staff ? 0x352d30 : formal ? 0x4d322d : shoes[footwear]),
     glasses: !foundingChef && (steward || hash % 11 < 2),
     beard: foundingChef || style === 4, earrings: [1, 2, 5].includes(style),
     broad: (hash >>> 27) % 2, expression: (hash >>> (staff ? 15 : 25)) % 4,
@@ -60,9 +83,110 @@ function blend(low, high, value) {
   return t * t * (3 - 2 * t);
 }
 
+// Hair occupies 0–600 of the existing fibre coordinate. For cloth use
+// the integer part to select a panel, and the fraction for its horizontal
+// offset in millimetres across the panel. Unpack at the vertex before interpolation.
+const panel = (kind, x) => 1024 + kind + 0.5 + x / 1024;
+// Cut the pattern at the two side seams to limit distortion across the flank.
+const piece = (kind, u, girth) => panel(kind, girth * (u < 0.25 ? u : u < 0.75 ? 0.5 - u : u - 1));
+
+// A box-filtered line returns the average coverage at a distance. Fine
+// stitches and the warp fade before they could shimmer on a moving sleeve.
+const textiles = `
+float band(float x, float spacing, float width, float footprint) {
+  float distanceToLine = abs(fract(x / spacing + 0.5) - 0.5) * spacing;
+  float blur = max(footprint, 0.45);
+  float ink = clamp(0.5 + (0.5 * width - distanceToLine) / blur, 0.0, min(1.0, width / blur));
+  return mix(ink, width / spacing, smoothstep(0.31, 0.77, footprint / spacing));
+}
+
+void thread(inout vec3 albedo, inout float rough, float kind, vec3 p, vec3 footprint) {
+  vec3 cream = vec3(0.945, 0.81, 0.566);
+  float u = p.x;
+  float y = p.y;
+  float dx = footprint.x;
+  float dy = footprint.y;
+  float pixel = max(dx, dy);
+  if (kind == ${leather}.0 || kind == ${trainer}.0) {
+    float side = abs(u);
+    float z = p.z;
+    float sole = 39.0 + 3.0 * smoothstep(97.0, 155.0, z);
+    float a = max(0.65, dy);
+    float welt = 1.0 - smoothstep(sole - a, sole + a, y);
+    bool runner = kind == ${trainer}.0;
+    albedo = mix(albedo, runner ? cream * 0.77 : vec3(0.034, 0.027, 0.023), welt);
+    float edge = 1.0 - smoothstep(1.0, 2.0 + a, abs(y - sole - 3.0));
+    albedo *= 1.0 - 0.49 * edge * (1.0 - smoothstep(1.6, 11.0, pixel));
+    float toe = z + side * side * 0.007;
+    float apron = 1.0 - smoothstep(0.7, 1.4 + pixel, abs(toe - 130.0));
+    // Counter lining and a seam curved toward the arch.
+    float heel = 1.0 - smoothstep(-7.0, 2.0, z - 0.39 * (y - 69.0));
+    albedo *= 1.0 - heel * (1.0 - welt) * (runner ? 0.28 : 0.16);
+    albedo *= 1.0 - 0.40 * apron * smoothstep(41.0, 83.0, y) * (1.0 - smoothstep(2.0, 9.0, pixel));
+    if (p.y > 87.0 && pixel < 11.0) {
+      float tongue = smoothstep(88.0, 101.0, y) * (1.0 - smoothstep(12.0, 18.0, side))
+                   * smoothstep(49.0, 55.0, z) * (1.0 - smoothstep(98.0, 102.0, z));
+      float lace = band(z + side * 0.23, 11.0, 3.0, max(footprint.z, dx * 0.3));
+      albedo = mix(albedo, mix(albedo * 0.37, cream, lace * (runner ? 0.95 : 0.31)),
+                    tongue * (1.0 - smoothstep(4.0, 11.0, pixel)));
+    }
+    return;
+  }
+
+  float light = 1.0;
+  if (kind == ${check}.0) {
+    float warp = band(u, 56.0, 16.0, dx);
+    float weft = band(y, 56.0, 16.0, dy);
+    float crossing = max(band(u - 16.0, 56.0, 2.6, dx), band(y - 16.0, 56.0, 2.6, dy));
+    light = 1.15 - 0.36 * (warp + weft);
+    albedo = mix(albedo, cream, crossing * 0.28);
+  } else if (kind == ${breton}.0) {
+    float stripe = band(y + 11.0, 48.0, 10.0, dy);
+    float twin = band(y + 24.0, 48.0, 3.0, dy);
+    float field = smoothstep(959.0, 983.0, y) * (1.0 - smoothstep(1323.0, 1333.0, y));
+    albedo = mix(albedo, cream, (stripe * 0.69 + twin * 0.36) * field);
+  } else if (kind == ${chevron}.0) {
+    float peak = abs(fract(u / 43.0 + 0.5) - 0.5) * 43.0;
+    light += 0.28 * (band(y + peak * 0.68, 19.0, 6.5, pixel) - 0.35)
+           - 0.24 * (band(u, 43.0, 6.5, dx) - 0.15);
+  } else if (kind == ${chalk}.0 || kind == ${stripe}.0) {
+    bool suit = kind == ${chalk}.0;
+    float line = band(u, 24.0, suit ? 1.2 : 3.0, dx);
+    float shoulder = 1.0 - 0.7 * smoothstep(1336.0, 1388.0, y);
+    albedo = mix(albedo, cream, line * shoulder * (suit ? 0.094 : 0.24));
+  } else if (kind == ${canvas}.0) {
+    float pin = band(u, 27.0, 2.2, dx);
+    float pair = band(u - 4.5, 27.0, 1.2, dx);
+    albedo = mix(albedo, cream, pin * 0.14 + pair * 0.065);
+    light -= 0.18 * band(u + 4.0, 27.0, 3.0, dx);
+  } else if (kind == ${twill}.0) {
+    // Pressed creases and a narrow turned hem at the ankle.
+    float crease = 1.0 - smoothstep(1.0, 5.0 + min(dx, 9.0), abs(u));
+    light += 0.125 * crease * (1.0 - smoothstep(715.0, 824.0, y));
+    light -= 0.26 * (1.0 - smoothstep(1.0, 3.0 + min(dy, 8.0), abs(y - 150.0)));
+  } else if (kind == ${rib}.0) {
+    light += 0.22 * (band(u, 7.2, 3.0, dx) - 0.4167);
+  } else if (kind == ${pique}.0) {
+    float stripe = band(y - 8.0, 56.0, 6.0, dy);
+    light += 0.3 * stripe - 0.18 * band(y + 1.0, 56.0, 11.0, dy);
+  } else if (kind == ${fleece}.0) {
+    float peak = abs(u) * 0.32;
+    light *= 0.91 + 0.24 * smoothstep(1289.0, 1299.0, y - peak);
+  }
+  if (pixel < 3.5) {
+    float over = sin(1.51 * u + 0.81 * y);
+    float under = sin(1.54 * y - 0.78 * u);
+    float fibre = over * under * (1.0 - smoothstep(0.6, 3.5, pixel));
+    light += 0.113 * fibre;
+    rough -= 0.054 * fibre;
+  }
+  albedo *= light;
+}
+`;
+
 // One standard material across the entire skinned mesh. In addition to the
-// two physical finish parameters, z is positive along a lock of hair and
-// negative over shaved skin. Detail follows the bind pose even during a bite.
+// two physical finish parameters, z is positive along a lock of hair,
+// negative over shaved skin, and at least 1024 on a textile panel.
 export function configureCharacterMaterial(material) {
   material.onBeforeCompile = shader => {
     const channels = 'varying vec3 vFinish;\nvarying vec3 vRest;\n';
@@ -70,9 +194,13 @@ export function configureCharacterMaterial(material) {
       '#include <begin_vertex>',
       `#include <begin_vertex>
        vFinish = finish;
-       vRest = position * 1000.0;`,
+       vRest = position * 1000.0;
+       if (finish.z >= 1024.0) {
+         vFinish.z = floor(finish.z);
+         vRest.x = (fract(finish.z) - 0.5) * 1024.0;
+       }`,
     );
-    shader.fragmentShader = channels + shader.fragmentShader.replace(
+    shader.fragmentShader = channels + textiles + shader.fragmentShader.replace(
       '#include <metalnessmap_fragment>',
       `#include <metalnessmap_fragment>
        roughnessFactor = vFinish.x;
@@ -81,8 +209,13 @@ export function configureCharacterMaterial(material) {
        // Suppress detail below the pixel footprint, including the UV seam.
        float lock = vFinish.z;
        float span = fwidth(lock);
-       float pixel = length(fwidth(vRest));
-       if (lock > 0.0 && span < 7.0) {
+       vec3 footprint = fwidth(vRest);
+       float pixel = length(footprint);
+       // Skip the narrow join between two different panels. Round away
+       // floating point error on a constant code at grazing angles.
+       if (lock >= 1024.0 && span < 0.005) {
+         thread(diffuseColor.rgb, roughnessFactor, floor(lock + 0.5) - 1024.0, vRest, footprint);
+       } else if (lock > 0.0 && lock < 700.0 && span < 7.0) {
          float wave = sin(0.48 * lock + 1.33 * sin(lock * 0.13 + vRest.y * 0.032));
          float strand = sin(4.2 * lock + 1.7 * wave + 1.53 * sin(lock * 1.6));
          float variation = 0.094 * wave * (1.0 - smoothstep(1.0, 7.0, span))
@@ -125,9 +258,19 @@ function tailor(template, style) {
     // Soft contact colour where a hem occludes the leg or the chin meets the neck.
     let factor = y < 0.115 ? 0.68 + y * 3 : y < 0.975 ? 0.88 + z : y > 1.43 && y < 1.5 ? 0.78 : 1;
     if (c === style.shirt) factor -= 0.22 * (1 - blend(0, 0.13, abs(y - 1.23))) * blend(0.1, 0.19, x) * (1 - blend(0.2, 0.28, x));
-    if (c === style.trousers) factor *= 0.65 + 0.35 * blend(0, 0.1, x);
+    let fibre = 0;
+    if (c === style.shirt && y > 0.86) {
+      fibre = panel(style.weave, x > 0.19 ? z * 1000 : 1000 * positions[i * 3]);
+    } else if (c === style.trousers) {
+      const knee = gaussian((y - 0.472 + z * 0.23) / 0.045);
+      const piping = blend(0.12, 0.16, x) * gaussian((z + 0.009) / 0.024);
+      factor *= (0.65 + 0.35 * blend(0, 0.1, x)) * (1 - 0.19 * piping + knee * (z > 0 ? 0.12 : -0.18));
+      fibre = panel(style.formal ? chalk : twill, 1000 * x - 110);
+    } else if (c === style.shoe) {
+      fibre = panel(style.casual ? trainer : leather, 1000 * x - 112);
+    }
     colors.push(c.r * factor, c.g * factor, c.b * factor);
-    finishData.push(c === style.skin ? 0.6 : c === style.shoe ? 0.48 : 0.85, 0, 0);
+    finishData.push(c === style.skin ? 0.6 : c === style.shoe ? 0.48 : 0.85, 0, fibre);
   }
 
   const shoulders = [], locks = [], cheeks = [];
@@ -686,7 +829,31 @@ if (chef) {
   }
 }
 
-function shirtBody({ surface }, { shirt, cut, broad, formal, staff }) {
+// Find the surface of the finished shirt where a stitch goes through it.
+// Interpolate along the rings first and then between them. This accommodates
+// different cuts and waist folds at construction time without a runtime rig.
+function stitchAt(rings, x, y, back = false) {
+  const centre = back ? 8 : 16;
+  const step = (x < 0) !== back ? -1 : 1;
+  let low, depth;
+  for (const ring of rings) {
+    let a = ring[centre % 16];
+    for (let j = 1; j <= 4; j++) {
+      const b = ring[(centre + step * j) % 16];
+      if (abs(x) <= abs(b[0]) || j === 4) {
+        const w = Math.min(1, (x - a[0]) / (b[0] - a[0]));
+        const h = a[1] + (b[1] - a[1]) * w, z = a[2] + (b[2] - a[2]) * w;
+        if (y <= h) return low === undefined ? z : depth + (z - depth) * (y - low) / (h - low);
+        low = h; depth = z;
+        break;
+      }
+      a = b;
+    }
+  }
+  return depth;
+}
+
+function shirtBody({ surface }, { shirt, cut, broad, formal, staff, weave }) {
   const trim = shade(shirt, 0.65), hood = !staff && cut === 2;
   const ease = staff ? 0 : (hood ? 27 : cut === 4 ? 17 : 0) + broad * 13;
   const hem = staff ? 946 : hood || formal ? 877 : 927 + (cut % 2) * 15;
@@ -694,27 +861,39 @@ function shirtBody({ surface }, { shirt, cut, broad, formal, staff }) {
     [hem, 144, 94, trim], [hem + 5, staff ? 154 : 166, staff ? 109 : 117, trim],
     [hem + 26, staff ? 156 : 166, staff ? 109 : 117, trim], [hem + 32, staff ? 154 : 171, staff ? 109 : 120],
     [1020, 155, staff ? 101 : 116], [1046, 160, staff ? 107 : 119], [1073, 154, staff ? 102 : 114],
-    ...(!staff && cut === 1 ? [[1118, 159, 116], [1121, 159, 116, linen], [1188, 171, 122, linen], [1191, 171, 122]] : []),
+    ...(!staff ? [[1090, 158, 118], [1112, 157, 115], [1156, 167, 120]] : []),
     [1210, 178, staff ? 116 : 123], [1288, 202, 125], [1326, 213, 122],
     [1355, 212, 115], [1383, 204, 96], [1402, 141, 75], [1416, 71, 65],
   ];
+  const rings = rows.map(() => []);
   surface(rows.length, 16, (i, u) => {
     const [y, width, depth, c = shirt] = rows[i];
     const a = tau * u, x = sin(a), z = cos(a);
     const extra = ease * (1 - blend(1090, 1340, y));
     const shape = 1 + 0.09 * sin(2 * a) ** 2;
-    const fold = (1 - blend(hem, 1240, y)) * cos(6 * a + y / 67);
+    // Ease gathers above the waistband. Tension under either arm pulls
+    // these ridges up at an angle without lifting the hems out of place.
+    const underarm = abs(x) ** 4 * (1 - blend(1216, 1340, y));
+    const ripple = cos(6 * a + y / 83) * (1 - blend(hem, 1280, y));
+    const tuck = y === 1020 || y === 1073 || y === 1112 ? -1 : y === 1046 || y === 1090 ? 1 : 0;
+    const gather = tuck * (0.18 + 0.66 * abs(x)) * (staff || formal ? 0.45 : 1);
+    const fold = 0.56 * ripple + 0.42 * gather;
     const seam = abs(x) ** 11;
-    const crease = i === 4 || i === 6 ? -0.13 : 0;
-    const color = shade(c, 0.98 + fold * 0.12 + crease - seam * (0.24 - 0.16 * blend(1240, 1330, y)) - (i === rows.length - 1 ? 0.26 : 0));
-    return [x * shape * (width + extra), y + fold * 9 - seam * 5,
-      z * shape * (depth + extra * 0.75 + fold * 4), color, 'trunk'];
+    const contact = (y > 1380 ? 0.11 : 0) + (i === rows.length - 1 ? 0.21 : 0);
+    const light = 1 + 0.19 * ripple + 0.23 * gather - seam * 0.17 - underarm * 0.14 - contact;
+    const arc = piece(i < 3 ? rib : weave, u, 867 + 1.1 * (width - 150));
+    const height = y + fold * 7 - seam * 5 + (tuck ? 14 * x + 5 * sin(3 * a + i * 0.44) : 0);
+    const point = [x * shape * (width + extra + 5 * fold), height, z * shape * (depth + extra * 0.75 + fold * 6),
+      shade(c, light), 'trunk', 0, undefined, arc, formal ? 0.78 : 0.87];
+    rings[i].push(point);
+    return point;
   });
+  return (x, y, back) => stitchAt(rings, x, y, back);
 }
 
 // Dress both the short and long sleeves through the entire shoulder cap.
 // Extra rings hold the outside of the elbow during the serving reach.
-function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve }) {
+function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve, weave }) {
   const trim = shade(shirt, 0.68);
   const cuff = staff || formal ? linen : shade(shirt, longSleeve ? 0.64 : 1.24);
   // One continuous surface from the hand pads to the shoulder. The final
@@ -745,20 +924,22 @@ function sleeves({ surface }, { skin, shirt, formal, staff, broad, longSleeve })
     const a = tau * u, x = sin(a), z = cos(a), outside = s * x;
     const cloth = y > 1120 || (longSleeve && y >= 850);
     const crease = cloth ? (1 - blend(1160, 1310, y)) * sin(a * 3 + y / 41) : 0;
-    const shape = r * (1 + 0.022 * crease + 0.023 * broad - 0.058 * blend(1070, 1230, y));
-    const fold = crease * 0.09 - (longSleeve && [926, 1037, 1080].includes(y) ? 0.16 : 0);
+    const tucked = cloth && longSleeve && [926, 1037, 1080].includes(y);
+    const shape = r * (1 + (cloth ? 0.053 : 0.022) * crease + 0.023 * broad - 0.058 * blend(1070, 1230, y));
+    const fold = crease * 0.136 - (tucked ? 0.22 : 0);
     const shadow = 0.16 * Math.max(0, -outside) * blend(1040, 1250, y) * (1 - blend(1250, 1340, y));
     const hue = shade(c, 0.96 + fold - shadow + outside * 0.048);
     const drape = (y < 1250 ? 0.14 : -0.10) * r * outside * blend(810, 880, y);
     const thickness = pad ? pad * z + 6 * outside * (1 - blend(740, 820, y)) : z * shape * (cloth ? 1.04 : 1);
-    return [s * (center - 5 * blend(1180, 1330, y)) + x * shape, y + drape + 5 * crease, depth + thickness, hue, 'sleeve'];
+    const tag = cloth ? piece(y < (longSleeve ? 900 : 1163) ? rib : weave, u + 0.05, 393) : 0;
+    return [s * (center - 5 * blend(1180, 1330, y)) + x * shape, y + drape + 7 * crease + (tucked ? 10 * z : 0),
+      depth + thickness, hue, 'sleeve', 0, undefined, tag];
   });
 }
 
-function guestOutfit({ surface, oval, strand }, { shirt, cut, broad, formal }) {
+function guestOutfit({ surface, oval, strand }, { shirt, cut, formal }, fit) {
   const trim = shade(shirt, 0.59);
   const hood = cut === 2, cardigan = cut === 4;
-  const ease = (hood ? 27 : cardigan ? 17 : 0) + broad * 13;
 
   if (hood) {
     const hoodFold = [[1160, 74, 98], [1207, 132, 159], [1307, 172, 186], [1376, 152, 161],
@@ -771,7 +952,9 @@ function guestOutfit({ surface, oval, strand }, { shirt, cut, broad, formal }) {
     const pocket = [[939, 104], [964, 124], [1044, 98], [1073, 72], [1080, 66]];
     surface(pocket.length, 6, (i, u) => {
       const [y, w] = pocket[i], t = 2 * u - 1;
-      return [w * t, y, 135 + ease * 0.76 - 24 * t * t, abs(t) === 1 || !i ? trim : shade(shirt, 1.11), 'trunk'];
+      const bulge = !i || abs(t) === 1 ? 1.9 : 3 + (1 - t * t) * 11;
+      return [w * t, y, fit(w * t, y) + bulge, abs(t) === 1 || !i ? trim : shade(shirt, 1.11),
+        'trunk', 0, undefined, panel(oxford, w * t)];
     }, false);
     for (const s of sides) {
       const y = 1240 + s * 16;
@@ -780,46 +963,53 @@ function guestOutfit({ surface, oval, strand }, { shirt, cut, broad, formal }) {
     }
   }
   if (cardigan) {
-    surface(5, 4, (i, u) => {
-      const [y, width, z] = [[975, 39, 135 + ease], [1080, 38, 128 + ease], [1240, 47, 132 + ease / 3],
-        [1320, 63, 136], [1396, 85, 108]][i];
-      const t = u * 2 - 1;
-      return [t * width, y, z - 9 * t * t, abs(t) === 1 ? trim : linen, 'trunk'];
+    const opening = [[966, 39], [979, 39], [1021, 39], [1046, 38], [1080, 38],
+      [1156, 41], [1240, 47], [1320, 63], [1362, 75], [1395, 78]];
+    surface(opening.length, 6, (i, u) => {
+      const [y, width] = opening[i], t = u * 2 - 1, x = t * width;
+      const edge = abs(t) === 1;
+      const rise = edge || !i ? 2 : y > 1350 ? 11 : 7;
+      return [x, y, fit(x, y) + rise, edge ? trim : linen,
+        'trunk', 0, undefined, panel(oxford, x)];
     }, false);
   }
   if (formal) {
-    const lapel = [[1092, 6, 126], [1214, 40, 135], [1327, 75, 136], [1394, 85, 107]];
+    const lapel = [[1092, 6], [1156, 22], [1214, 40], [1327, 75], [1360, 81], [1394, 85]];
     surface(lapel.length, 6, (i, u) => {
-      const [y, width, z] = lapel[i], t = 2 * u - 1;
-      return [width * t, y, z - 9 * t * t + 3 * broad, abs(t) === 1 ? trim : linen, 'trunk'];
+      const [y, width] = lapel[i], t = 2 * u - 1, x = width * t;
+      return [x, y, fit(x, y) + (abs(t) === 1 ? -1 : 5), abs(t) === 1 ? trim : linen, 'trunk'];
     }, false);
     const silk = new Color('#9b423a');
-    strand([[0, 1135, 139, 0], [0, 1189, 142, 16], [0, 1345, 139, 10], [0, 1367, 130, 0]], silk, 0.32, 5, 'trunk');
-    oval([0, 1368, 129], [16, 17, 10], silk, undefined, 7, 3, 'trunk');
+    strand([[1135, 0], [1189, 16], [1289, 12], [1345, 10], [1367, 0]]
+      .map(([y, r]) => [0, y, fit(0, y) + 9, r]), silk, 0.32, 5, 'trunk');
+    oval([0, 1368, fit(0, 1368) + 10], [16, 17, 10], silk, undefined, 7, 3, 'trunk');
     for (const s of sides) {
-      const notch = [[1048, 3, 128, 3], [1250, 52, 137, 31], [1318, 86, 138, 38],
-        [1321, 79, 138, 24], [1395, 105, 84, 24]];
-      surface(notch.length, 2, (i, u) => {
-        const [y, x, z, width] = notch[i], t = u * 2 - 1;
-        return [s * x + t * width, y, z - t * s * width * 0.26 + 4 * broad, t === 0 ? shirt : trim, 'trunk'];
+      const notch = [[1048, 3, 3], [1073, 9, 7], [1112, 17, 13], [1156, 27, 18],
+        [1250, 52, 31], [1318, 86, 38], [1321, 79, 24], [1395, 105, 24]];
+      surface(notch.length, 4, (i, u) => {
+        const [y, mid, width] = notch[i], t = u * 2 - 1, x = s * mid + t * width;
+        const z = fit(x, y) + (t * s === 1 || i === notch.length - 1 ? -1 : 11 - t * s * 2);
+        return [x, y, z, t === 0 ? shirt : trim, 'trunk', 0, undefined, panel(oxford, t * width)];
       }, false);
     }
-    for (const y of [974, 1045]) oval([0, y, 128 + 9 * broad], [8, 8, 5], brass, undefined, 6, 3, 'trunk');
+    for (const y of [974, 1045]) oval([0, y, fit(0, y) + 2], [8, 8, 5], brass, undefined, 6, 3, 'trunk');
   }
   if (cut === 0 || cut === 3) {
-    strand([[-173, 1352, -76, 0], [-147, 1345, -104, 3.5], [-75, 1338, -122, 3.5],
-      [0, 1333, -124, 3.5], [75, 1338, -122, 3.5], [147, 1345, -104, 3.5],
-      [173, 1352, -76, 0]], trim, 0.79, 4, 'trunk');
-    const pocket = [[1150, 29, 119], [1170, 39, 125], [1241, 39, 129], [1247, 39, 130]];
-    surface(pocket.length, 3, (i, u) => {
-      const [y, half, z] = pocket[i], t = u * 2 - 1;
-      return [73 + t * half, y, z - 11 * t * t - 11 * t + ease * 0.6, i === 3 ? linen : trim, 'trunk'];
+    strand([[-173, 1352], [-147, 1345], [-75, 1338], [0, 1333], [75, 1338], [147, 1345], [173, 1352]]
+      .map(([x, y]) => [x, y, fit(x, y, true) - 1, abs(x) === 173 ? 0 : 3.5]), trim, 0.79, 4, 'trunk');
+    const pocket = [[1150, 29], [1170, 39], [1210, 39], [1241, 39], [1247, 39]];
+    surface(pocket.length, 4, (i, u) => {
+      const [y, half] = pocket[i], t = u * 2 - 1, x = 73 + t * half;
+      const edge = abs(t) === 1 || !i;
+      return [x, y, fit(x, y) + (edge ? 1.4 : 5), i === pocket.length - 1 ? linen : trim,
+        'trunk', 0, undefined, panel(oxford, x)];
     }, false);
-    if (cut === 0) strand([[-17, 970, 119 + ease * 0.72, 3], [-17, 1043, 120 + ease * 0.72, 3],
-      [-17, 1130, 122 + ease * 0.65, 3], [-17, 1220, 126 + ease * 0.3, 3], [-17, 1322, 127, 3],
-      [-17, 1397, 102, 0]], trim, 0.57, 4, 'trunk');
-    if (cut === 0) for (const [y, z] of [[1040, 118 + ease], [1130, 123 + ease / 2], [1220, 129], [1310, 134]]) {
-      oval([0, y, z], [8, 8, 5], linen, undefined, 6, 3, 'trunk');
+    if (cut === 0) {
+      strand([970, 1019, 1046, 1073, 1090, 1112, 1156, 1210, 1288, 1326, 1355, 1383]
+        .map(y => [-17, y, fit(-17, y) + 0.8, y === 1383 ? 0 : 3]), trim, 0.57, 4, 'trunk');
+      for (const y of [1040, 1130, 1220, 1310]) {
+        oval([0, y, fit(0, y) + 2], [8, 8, 5], linen, undefined, 6, 3, 'trunk');
+      }
     }
   }
 }
@@ -854,60 +1044,82 @@ function fingertips({ surface, strand }, { skin }) {
 
 function clothes(model, style) {
   const { surface, oval, strand } = model;
-  const { staff, chef, shirt, apron, shoe, cut, formal } = style;
+  const { staff, chef, shirt, apron, shoe, cut, formal, casual } = style;
   const trim = staff ? apron : shade(shirt, 0.68);
-  shirtBody(model, style);
+  const fit = shirtBody(model, style);
   sleeves(model, style);
   function band(profile, c) {
     surface(profile.length, 14, (i, u) => {
       const [y, width, depth, rise = 0] = profile[i], a = u * tau;
       const shape = 1 + 0.09 * sin(a * 2) ** 2;
-      return [sin(a) * width * shape, y + sin(a) ** 2 * rise, cos(a) * depth * shape, i === 0 ? shade(c, 0.68) : c, 'trunk'];
+      const color = i === 0 ? shade(c, 0.61) : i === profile.length - 2 ? shade(c, 1.17) : c;
+      return [sin(a) * width * shape, y + sin(a) ** 2 * rise, cos(a) * depth * shape, color, 'trunk',
+        0, undefined, piece(y < 1050 ? canvas : rib, u + 1 / 28, width * 5.6)];
     });
   }
   for (const s of sides) {
-    // A leather upper and contrasting welt follow the foot, above its tested sole.
-    const welt = [[20, 46, 99, 57], [37, 54, 106, 57], [69, 51, 102, 57], [95, 42, 87, 57], [111, 35, 34, 10]];
-    surface(welt.length, 10, (i, u) => {
-      const [y, width, depth, toe] = welt[i], a = tau * u;
-      const shape = 1 + 0.13 * sin(a * 2) ** 2;
-      return [112 * s + sin(a) * shape * width, y + Math.max(0, cos(a)) ** 5 * 5, toe + cos(a) * shape * depth,
-        i === 0 ? (staff ? ink : linen) : i === 1 ? shade(shoe, 0.48) : shoe, s < 0 ? 'footL' : 'footR'];
+    // Cross-sections from heel to toe. Roll the leather in over the vamp
+    // and down onto the welt. The original weighted sole meets the ground.
+    const welt = [[-57, 0, 64, 64], [-46, 39, 31, 113], [-21, 48, 23, 123],
+      [28, 51, 21, 131], [74, 55, 20, 126], [119, 53, 21, 118],
+      ...(!staff ? [[139, 48, 23, 103]] : []), [153, 39, 26, 88], [170, 0, 51, 51]];
+    const section = [[-0.79, 0], [0.79, 0], [1, 0.14], [0.97, 0.62],
+      ...(!staff ? [[0.83, 0.85]] : []), [0.38, 1], [-0.38, 1],
+      ...(!staff ? [[-0.83, 0.85]] : []), [-0.97, 0.62], [-1, 0.14]];
+    surface(welt.length, section.length, (i, u) => {
+      const [z, width, sole, high] = welt[i];
+      if (!width && u) return null;
+      const [across, rise] = section[Math.round(u * section.length)];
+      const x = width * across;
+      const light = 0.52 + 0.59 * rise - 0.16 * (1 - blend(-57, -6, z));
+      return [s * 112 + x, width ? sole + rise * (high - sole) : sole, z, shade(shoe, light),
+        s < 0 ? 'footL' : 'footR', 0, undefined, panel(casual ? trainer : leather, x * s), casual ? 0.66 : 0.43];
     });
   }
   if (!staff) {
     if (formal || cut === 0 || cut === 3) {
       const collar = formal ? linen : shade(shirt, 1.24);
-      band([[1379, 95, 109, 25], [1392, 105, 114, 23], [1421, 91, 97, 8], [1442, 80, 80], [1441, 57, 57]], collar);
-      for (const s of sides) {
-        // Folded collar tips stand proud of the open shirt.
-        const folds = [[1336, 71, 132, 1], [1363, 64, 135, 26], [1389, 62, 121, 46],
-          [1407, 57, 113, 42], [1434, 56, 81, 24]];
-        surface(folds.length, 2, (i, u) => {
-          const [y, center, depth, half] = folds[i], t = 2 * u - 1;
-          return [center * s + t * half, y + 5 * s * t, depth - half * 0.29 * t * s - 4 * t * t,
-            shade(collar, t * s > 0 ? 0.73 : 1.13), 'trunk'];
-        }, false);
-      }
+      band([[1375, 75, 87, 21], [1379, 95, 109, 25], [1392, 105, 114, 23], [1421, 91, 97, 8], [1442, 80, 80], [1441, 57, 57]], collar);
+      // The collar rolls out from the neck, folds over the band and
+      // comes back to the shirt. Keep the reverse visible in profile.
+      // Each row gives height, inner and outer x, their depths and extra
+      // ease for the lapel on a jacket.
+      const folds = [
+        [1341, 75, 75, 118, 118, 14], [1366, 48, 85, 115, 105, 12],
+        [1390, 27, 102, 116, 79, 11], [1409, 15, 91, 109, 67, 2],
+        [1425, 19, 77, 94, 66], [1433, 53, 53, 71, 71],
+      ];
+      const roll = [[-1, 0], [-0.69, 0.49], [0, 1], [0.77, 0.41], [1, 0],
+        [0.57, -0.42], [0, -0.54], [-0.57, -0.42]];
+      for (const s of sides) surface(folds.length, roll.length, (i, u) => {
+        const [y, inner, outer, front, side, lapel = 0] = folds[i];
+        if (inner === outer && u) return null;
+        const [across, rise] = roll[Math.round(u * roll.length)];
+        const t = (s * across + 1) * 0.5;
+        const swell = rise * 0.18 * (outer - inner);
+        const z = (1 - t) * front + side * t + swell + (formal ? lapel : 0);
+        return [s * (inner + (outer - inner) * t), y, z,
+          shade(collar, 0.85 + rise * 0.34 - t * 0.09), 'trunk', 0, undefined, panel(oxford, t * 80)];
+      });
     } else if (cut === 2) {
-      band([[1362, 98, 113, 31], [1376, 121, 121, 31], [1402, 114, 108, 16], [1425, 100, 92, 8],
+      band([[1358, 86, 97, 27], [1362, 98, 113, 31], [1376, 121, 121, 31], [1402, 114, 108, 16], [1425, 100, 92, 8],
         [1429, 96, 91], [1440, 82, 79], [1439, 67, 66]], trim);
     } else {
-      band([[1384, 94, 111, 25], [1390, 93, 109, 25], [1413, 87, 94, 9], [1436, 86, 83], [1433, 60, 59]], trim);
+      band([[1376, 77, 87, 20], [1384, 94, 111, 25], [1390, 93, 109, 25], [1413, 87, 94, 9], [1436, 86, 83], [1433, 60, 59]], trim);
     }
-    return guestOutfit(model, style);
+    return guestOutfit(model, style, fit);
   }
   band([[1366, 79, 90, 42], [1377, 99, 112, 42], [1396, 98, 106, 28], [1425, 93, 88, 8],
     [1440, 86, 80], [1444, 76, 74], [1441, 58, 55]], apron);
   if (chef) {
     // Back yoke and a narrow front placket down the double-breasted tunic.
     const seam = shade(shirt, 0.74);
-    strand([[-185, 1345, -76, 0], [-146, 1337, -104, 3.5], [-80, 1330, -123, 3.5],
-      [0, 1324, -123, 3.5], [80, 1330, -123, 3.5], [146, 1337, -104, 3.5],
-      [185, 1345, -76, 0]], seam, 0.79, 4, 'trunk');
-    strand([[78, 1006, 104, 3.2], [78, 1117, 113, 3.2], [78, 1212, 116, 3.2],
-      [78, 1300, 124, 3.2], [78, 1353, 115, 3.2], [58, 1385, 103, 0]], seam, 0.72, 4, 'trunk');
-    for (const x of [-52, 52]) for (const [y, z] of [[1040, 107], [1120, 112], [1200, 117], [1280, 125], [1350, 116]]) {
+    strand([[-185, 1345], [-146, 1337], [-80, 1330], [0, 1324], [80, 1330], [146, 1337], [185, 1345]]
+      .map(([x, y]) => [x, y, fit(x, y, true) - 1, abs(x) === 185 ? 0 : 3.5]), seam, 0.79, 4, 'trunk');
+    strand([1006, 1020, 1046, 1073, 1156, 1210, 1288, 1326, 1355, 1385]
+      .map(y => [78, y, fit(78, y) + 1.1, y === 1385 ? 0 : 3.2]), seam, 0.72, 4, 'trunk');
+    for (const x of [-52, 52]) for (const y of [1040, 1120, 1200, 1280, 1350]) {
+      const z = fit(x, y) + 2.6;
       oval([x, y, z], [9, 9, 6], trim, undefined, 6, 3, 'trunk');
     }
   }
@@ -915,8 +1127,9 @@ function clothes(model, style) {
   const hem = [[736, 172], [753, 173], [842, 175], [912, 161], [963, 127]];
   surface(hem.length, 10, (i, u) => {
     const [y, width] = hem[i], t = u * 2 - 1, fold = cos(3 * PI * t);
-    const z = (i === 4 ? 99 : 120) - 49 * t * t + 4 * fold;
-    return [t * width, y + 4 * fold, z, shade(apron, i === 0 ? 0.59 : 0.89 + 0.12 * fold), 'trunk'];
+    const z = (i === 4 ? 99 : 122) - 49 * t * t + 7 * fold;
+    const hemLight = [0.48, 1.07, 0.97, 0.81, 0.67][i] + 0.157 * fold;
+    return [t * width, y + 4 * fold, z, shade(apron, hemLight), 'trunk', 0, undefined, panel(canvas, t * 178)];
   }, false);
   // A bow over the waistband, with two fabric ends draping over the hips.
   const bow = shade(apron, 1.37);
@@ -934,7 +1147,9 @@ function clothes(model, style) {
     const bib = [[981, 139, 117], [1040, 139, 118], [1120, 120, 120], [1230, 107, 126], [1294, 112, 132]];
     surface(bib.length, 8, (i, u) => {
       const [y, width, depth] = bib[i], t = 2 * u - 1;
-      return [width * t, y, depth - t * t * (i < 3 ? 28 : 8), shade(apron, i === 4 ? 1.25 : 0.96 + 0.12 * cos(3 * PI * t)), 'trunk'];
+      const wave = cos(3 * PI * t);
+      return [width * t, y + 2 * wave, depth - t * t * (i < 3 ? 28 : 8) + 2 * wave,
+        shade(apron, i === 4 ? 1.26 : 0.96 + 0.141 * wave), 'trunk', 0, undefined, panel(canvas, width * t)];
     }, false);
     for (const s of sides) {
       // Centreline sampled on the Blender shoulder in the bind pose. The
@@ -945,7 +1160,8 @@ function clothes(model, style) {
       surface(strap.length, 2, (i, u) => {
         const [y, x, z] = strap[i];
         const t = 2 * u - 1, seam = abs(t) * 0.7 + s * t * 2.7;
-        return [s * x + t * 17, y - (y > 1380 ? seam : 0), z - (abs(z) > 65 ? Math.sign(z) * seam : 0), apron, 'trunk'];
+        return [s * x + t * 17, y - (y > 1380 ? seam : 0), z - (abs(z) > 65 ? Math.sign(z) * seam : 0),
+          shade(apron, t === 0 ? 1.16 : 0.74), 'trunk', 0, undefined, panel(rib, t * 17)];
       }, false);
       oval([s * 88, 1278, 129], [7, 7, 5], brass, undefined, 6, 3, 'trunk');
     }
@@ -953,7 +1169,7 @@ function clothes(model, style) {
     surface(pocket.length, 4, (i, u) => {
       const [y, width, z] = pocket[i], t = 2 * u - 1;
       const tone = i === 3 ? 1.68 : abs(t) === 1 || !i ? 0.65 : 1.09;
-      return [width * t, y + 3 * t, z - 5 * t * t, shade(apron, tone), 'trunk'];
+      return [width * t, y + 3 * t, z - 5 * t * t, shade(apron, tone), 'trunk', 0, undefined, panel(canvas, t * width + 12)];
     }, false);
     oval([0, 1380, 117], [26, 23, 16], shade(apron, 1.3), undefined, 7, 4, 'trunk');
     strand([[0, 1376, 119, 12], [15, 1347, 126, 17], [49, 1328, 126, 0]], apron, 0.46, 5, 'trunk');
