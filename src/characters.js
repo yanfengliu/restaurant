@@ -290,7 +290,14 @@ function serviceArms(group, heading, forward, distance, service) {
   const strength = Math.max(m.carry, m.touch || 0);
   if (strength > 0.001) {
     const palm = new THREE.Vector3(0.34, 1.06, 0.35);
-    if (service) palm.set(0.248, 1.085 + Math.sin(clock * 3.2) * 0.006, 0.39);
+    if (service) {
+      palm.set(0.091, 1.048 + Math.sin(clock * 3.2) * 0.006, 0.482);
+      // The near hand comes under the rim once the dish clears the pass.
+      // Release that edge before lowering it onto the table.
+      const cradle = m.carry * (1 - smooth(m.touch || 0, 0.02, 0.58));
+      const rim = palm.clone().add(new THREE.Vector3(-0.14, 0.006, -0.012));
+      reach(group, 'L', cradle, rim, up.clone().addScaledVector(right, 0.19).normalize(), forward);
+    }
     if (m.contact && m.touch > 0.001) {
       palm.lerp(m.contact, m.touch);
       palm.y += Math.sin(Math.PI * m.touch) * 0.072;
@@ -341,8 +348,8 @@ export function updateCharacterPlacement(group, { x, y, z, heading, dt, paused =
     // A bounded pivot stops a tray from swinging through the guest or stove
     // when a route doubles back. Integrate smaller arcs at high game speeds.
     const holding = group.userData.carried.children.length > 0;
-    const rate = holding ? 5.65 : 8.4;
-    const acceleration = holding ? 31 : 48;
+    const rate = holding ? 4.53 : 8.4;
+    const acceleration = holding ? 26 : 48;
     const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     let remaining = turn;
     for (let i = 0; i < steps; i++) {
@@ -384,7 +391,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     motion.release = 0;
   } else {
     motion.release = (motion.release || 0) + dt;
-    motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, 0.345));
+    motion.touch = (motion.lastTouch || 0) * (1 - smooth(motion.release, 0.015, carrying ? 0.283 : 0.345));
   }
   if (initial) { motion.contact = null; motion.bite = 0; motion.touch = 0; motion.lastTouch = 0; }
   if (!paused) motion.cycle = (motion.cycle + Math.min(distance, 0.4) / 1.16) % 1;
@@ -407,15 +414,16 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     ? smooth(bitePhase, 0.06, 0.19) - smooth(bitePhase, 0.815, 0.958) : 0;
   const act = service ? 1 : 0;
   const reachForward = Math.max(motion.touch || 0, service?.touch || 0);
+  const balancing = act * motion.carry * (1 - reachForward);
   u.body.position.set(0, 0, 0);
   // Lower the pelvis through double-support and let the trunk counter-rotate
   // against the legs. The small sway stays over the loaded foot.
   bones.root.position.y -= 0.2275 * motion.seated + 0.109 * reachForward + (0.064 + 0.032 * Math.cos(phase * 2 - 0.22)) * stride;
-  bones.root.position.z += 0.05 * motion.seated + 0.05 * working + 0.137 * reachForward;
+  bones.root.position.z += 0.05 * motion.seated + 0.05 * working + 0.137 * reachForward + 0.035 * balancing;
   bones.root.position.x += -0.025 * Math.sin(phase) * stride + 0.012 * breath * (1 - motion.walk) * act;
   turn(bones.pelvis, 0.108 * Math.cos(phase) * stride, up);
-  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.045 * stride + 0.012 * breath * act);
-  turn(bones.chest, -0.195 * Math.cos(phase) * stride + 0.05 * working * Math.sin(clock * 4.2), up);
+  turn(bones.spine, (0.21 + 0.13 * reachMeal - 0.035 * lift) * motion.seated + 0.23 * working + 0.345 * reachForward + 0.113 * balancing + 0.045 * stride + 0.012 * breath * act);
+  turn(bones.chest, -0.195 * Math.cos(phase) * stride * (1 - 0.78 * balancing) + 0.05 * working * Math.sin(clock * 4.2), up);
   if (service) {
     const restLook = Math.sin(clock * 0.85 + u.seed) * Math.sin(clock * 0.54) * (1 - stride);
     const glance = (service.gaze || 0) + restLook * (working ? 0.07 : 0.29);

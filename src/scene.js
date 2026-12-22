@@ -3,7 +3,7 @@ import { clientPoint, configureStage, pointerNdc, resizeViewport } from './simu/
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { brush, swatch, parquet, oak, porcelain, masonry, lawn, contactField } from './finishes.js';
 import { createCuisine } from './cuisine.js';
-import { createHearth, createUtensils } from './serviceProps.js';
+import { createHearth, createUtensils, ambientContacts } from './serviceProps.js';
 import { sampleRoute, sampleStride, passOnRight, servicePlan, choreograph, placeSetting, mealCycle } from './serviceMotion.js';
 import { staticGeometry } from './staticGeometry.js';
 import { getSupplies } from './engine.js';
@@ -508,6 +508,7 @@ export function createScene(container, callbacks = {}) {
     const group=createCharacter(data,isStaff);characters.add(group);return group;
   }
   const utensils = createUtensils({ box, cyl, softBox, material, palette });
+  const contacts = ambientContacts(scene);
   const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren });
   let actors = [];
   function makePerson(data, staff) {
@@ -709,6 +710,7 @@ export function createScene(container, callbacks = {}) {
         if (group.parent?.parent === objectLayer) stored.push(group);
       }
       batches.replace('contents', stored);
+      contacts.update(wareProps.values());
       suppliesDirty = false;
     }
   }
@@ -1030,6 +1032,7 @@ export function createScene(container, callbacks = {}) {
     needsRender = false;
     dt = Math.min(dt, 0.1);
     if (game) animateService(dt * game.speed);
+    contacts.draw(actors, groundAt);
     if (following) {
       const person = people.get(following);
       if (!person) frameRoom();
@@ -1073,7 +1076,7 @@ export function createScene(container, callbacks = {}) {
     personThumbnail,
     screenPosition(x,z) { const p=new THREE.Vector3(x+0.5,surfaceHeight(x,z),z+0.5).project(camera);return clientPoint(p, { left: 0, top: 0, width, height }); },
     dispose() {
-      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();
+      if(disposed)return;disposed=true;observer.disconnect();onCancel();batches.dispose();hearth.dispose();contacts.dispose();
       for(const[name,fn]of Object.entries(listeners))canvas.removeEventListener(name,fn);
       for(const character of characters)character.userData.disposeCharacter();characters.clear();
       for(const geometry of geometries)geometry.dispose();for(const mat of materials.values())mat.dispose();for(const texture of textures)texture.dispose();

@@ -193,7 +193,7 @@ export function choreograph(u, heading, clock, fraction, dt, reset) {
   } else {
     // Stay over the planted foot for the first instant after transfer.
     u.release = (u.release || 0) + dt;
-    const settle = 1 - smooth(u.release, 0.02, 0.41);
+    const settle = 1 - smooth(u.release, 0.02, data.task === 'serving' ? 0.265 : 0.41);
     stepX = (u.stepX || 0) * settle; stepZ = (u.stepZ || 0) * settle;
   }
   const passX = clamp(s.offsetX, -0.345, 0.345);

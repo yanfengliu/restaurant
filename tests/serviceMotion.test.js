@@ -80,6 +80,14 @@ function trace(rate) {
         assert.ok(up.y > 0.99999);
         const palm = u.palms.R.clone().applyMatrix4(u.bones.handR.matrixWorld);
         assert.ok(palm.add(new Vector3(0, 0.026, 0)).distanceTo(plate) < 0.00001);
+        if (clock > 21 && clock < 22.4) {
+          const left = u.palms.L.clone().applyMatrix4(u.bones.handL.matrixWorld);
+          const rim = left.clone().sub(plate);
+          // The serving plate has a radius of 0.16 m. Require a second
+          // grip underneath that rim, clear of the central supporting hand.
+          assert.ok(Math.hypot(rim.x, rim.z) > 0.115 && Math.hypot(rim.x, rim.z) < 0.168);
+          assert.ok(rim.y > -0.048 && rim.y <= 0.002);
+        }
         if (clock > 22) {
           const diner = new Vector3(10.5, 1.34, 10.5);
           // Clear a 14 cm head and a 16 cm plate, with a small margin for hair.

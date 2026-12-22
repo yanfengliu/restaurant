@@ -191,3 +191,83 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
   }
   return { update, draw, dispose };
 }
+
+// The directional shadow is a view of the sun. These small soft footprints
+// model the indirect light blocked directly below soles, plates and bowls.
+// Project them onto their actual support planes, never onto the screen.
+export function ambientContacts(scene) {
+  const shape = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      varying vec2 offset;
+      varying float density;
+      void main() {
+        offset = uv * 2. - 1.;
+        density = instanceColor.r;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 offset;
+      varying float density;
+      void main() {
+        float d = dot(offset, offset);
+        float soft = .34 * (1.-smoothstep(0., 1., d)) + .66 * exp(-d*6.);
+        gl_FragColor = vec4(.027,.011,.01,density * soft);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const stamp = new THREE.Object3D(), value = new THREE.Color();
+  let layer;
+  const rest = [];
+  function resize(n) {
+    if (layer && layer.instanceMatrix.count >= n) return;
+    if (layer) { layer.removeFromParent(); layer.dispose(); }
+    layer = new THREE.InstancedMesh(shape, mat, Math.max(64, 2 * n));
+    layer.frustumCulled = false;
+    layer.setColorAt(0, value);
+    layer.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    layer.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    layer.renderOrder = -2;
+    scene.add(layer);
+  }
+  function mark(x, y, z, rx, rz, opacity, yaw = 0) {
+    stamp.position.set(x, y + 0.0014, z);
+    stamp.rotation.y = yaw;
+    stamp.scale.set(rx, 1, rz);
+    stamp.updateMatrix();
+    layer.setMatrixAt(layer.count, stamp.matrix);
+    layer.setColorAt(layer.count++, value.setRGB(opacity, 0, 0));
+  }
+  function update(items) {
+    rest.length = 0;
+    for (const model of items) {
+      if (model.parent?.userData.data?.type === 'table') rest.push(model.getWorldPosition(new THREE.Vector3()));
+    }
+  }
+  function draw(actors, ground) {
+    resize(actors.length * 3 + rest.length);
+    layer.count = 0;
+    for (const group of actors) {
+      const { feet, motion } = group.userData;
+      const { x, y, z } = group.position;
+      mark(x, y, z, 0.43, 0.34, 0.27 - motion.seated * 0.11, group.rotation.y);
+      for (const foot of feet) {
+        const m = foot.matrixWorld.elements;
+        const yaw = group.rotation.y;
+        const x = m[12] + Math.sin(yaw) * 0.049, z = m[14] + Math.cos(yaw) * 0.049;
+        const support = ground(x, z);
+        const height = Math.max(0, m[13] - 0.097 - support);
+        mark(x, support, z, 0.145 + height * 0.4, 0.219 + height * 0.4, 0.62 / (1 + 17 * height), yaw);
+      }
+    }
+    for (const p of rest) mark(p.x, p.y - 0.002, p.z, 0.205, 0.205, 0.62);
+    layer.visible = layer.count > 0;
+    if (layer.visible) layer.instanceMatrix.needsUpdate = layer.instanceColor.needsUpdate = true;
+  }
+  function dispose() {
+    shape.dispose(); mat.dispose(); layer?.dispose();
+  }
+  return { update, draw, dispose };
+}
