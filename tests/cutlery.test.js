@@ -140,3 +140,66 @@ test('the second guest takes the table fork, twirls pasta, eats four bites and s
   assert.equal(fork.userData.moved, false);
   assert.ok(fork.position.equals(fork.userData.home));
 });
+
+test('the thumb and index follow the handle without passing through the steel or linen', t => {
+  const room = diningRoom(workbench(t));
+  // These two boxes fit entirely inside the rounded handle and the flat
+  // part of the linen. Test triangles so an edge crossing counts too.
+  const V = THREE.Vector3;
+  const steel = new THREE.Box3(new V(-0.0057, -0.0032, -0.025), new V(0.0057, 0.0032, 0.119));
+  const cloth = new THREE.Box3(new V(-0.042, -0.015, -0.038), new V(0.042, -0.0065, 0.174));
+  for (const compact of [false, true]) for (const detail of [false, true]) {
+    const diner = createCharacter({ name: 'Avery', id: 'guest-102' }, false, detail);
+    const { mesh, bones, skeleton, motion, disposeCharacter } = diner.userData;
+    t.after(disposeCharacter);
+    const table = new THREE.Group();
+    table.position.z = 0.872;
+    room.table(table, null, 5, compact ? [Math.PI, 0, Math.PI / 2, -Math.PI / 2] : [Math.PI, 0]);
+    const fork = table.getObjectByName(forkName(Math.PI)), handle = fork.children[0];
+    table.updateMatrixWorld(true);
+    const rest = fork.matrixWorld.clone().invert();
+    const surface = [], points = new Map(), faces = [];
+    const { index, attributes: { position, skinIndex } } = mesh.geometry;
+    const { thumb, index: finger } = gripFingers(mesh.geometry, 'R');
+    for (let i = 0; i < position.count; i++) {
+      const joint = skeleton.bones[skinIndex.getX(i)];
+      if (joint === bones.handR || joint === bones.thumbR) points.set(i, new V());
+    }
+    for (let i = 0; i < index.count; i += 3) {
+      const v = [0, 1, 2].map(j => points.get(index.getX(i + j)));
+      if (v.every(Boolean)) faces.push(new THREE.Triangle(...v));
+    }
+    const shaft = handle.geometry.attributes.position, order = handle.geometry.index;
+    for (let i = 0; i < (order?.count ?? shaft.count); i += 3) {
+      const v = [0, 1, 2].map(j => {
+        const k = order ? order.getX(i + j) : i + j;
+        return new V().fromBufferAttribute(shaft, k).applyMatrix4(handle.matrix);
+      });
+      surface.push(new THREE.Triangle(...v));
+    }
+    assert.ok(faces.length > 200 && surface.length > 0);
+    const transform = matrix => {
+      const to = matrix.clone().multiply(mesh.matrixWorld);
+      for (const [i, p] of points) mesh.getVertexPosition(i, p).applyMatrix4(to);
+    };
+    const near = new V();
+    const contact = digit => [...digit].some(i => {
+      const p = points.get(i);
+      return Math.abs(p.x) < 0.009 && Math.abs(p.y) < 0.006 &&
+        surface.some(face => face.closestPointToPoint(p, near).distanceTo(p) < 0.001);
+    });
+    const meal = { recipe: 'pasta', duration: 15, interval: 3.75, compact };
+    for (const progress of [0.37, 0.398, 0.415, 0.44, 0.47, 0.49, 0.52, 0.66, 0.8, 0.95, 1.32, 1.72,
+      2.54, 3.3, 14.6, 14.81, 14.86, 14.88, 14.89, 14.9, 14.94]) {
+      const service = { clock: 49.25 + progress, progress, meal, action: 'eat' };
+      updateCharacter(diner, { snap: true, seated: true, tableDistance: 0.872, service });
+      moveFork(fork, diner);
+      fork.updateMatrixWorld(true);
+      transform(rest);
+      assert.ok(!faces.some(face => cloth.intersectsTriangle(face)), 'linen at ' + progress);
+      transform(fork.matrixWorld.clone().invert());
+      assert.ok(!faces.some(face => steel.intersectsTriangle(face)), 'handle at ' + progress);
+      if (motion.fork.hold > 0) assert.ok(contact(thumb) && contact(finger), 'both pads at ' + progress);
+    }
+  }
+});

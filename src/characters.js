@@ -407,10 +407,12 @@ function serviceArms(group, heading, forward, distance, service) {
         m.bite = fork.lift;
         m.fork = fork;
         // Close on the handle before lifting it from the linen.
-        const take = smooth(progress, 0.05, 0.431) * smooth(service.meal.duration - progress, 0, 0.134);
+        const take = smooth(progress, 0.05, 0.431) * smooth(service.meal.duration - progress, 0, 0.116);
         fork.take = take;
         palmRight.lerp(fork.palm, take);
-        palmRight.y += Math.sin(take * Math.PI) * (progress < 1 ? 0.053 : 0.027);
+        const clear = Math.sin(take * Math.PI);
+        palmRight.x += clear * 0.024;
+        palmRight.y += clear * 0.041;
       }
       if (action === 'accept' || (service.meal && progress < 0.337)) {
         // Clear the edge horizontally before dropping to the lap. Reversing
@@ -473,7 +475,7 @@ function serviceArms(group, heading, forward, distance, service) {
     reach(group, 'L', brace, palmLeft, supporting, offHand, 'table');
     if (grip) m.elbows = flare + grip.right.elbow * grip.grip * (0.7 + 0.3 * grip.lift);
     if (m.fork) {
-      m.elbows = 0.42 * m.fork.take * (1 - smooth(m.fork.hold, 0, 0.6));
+      m.elbows = (0.55 - 0.13 * m.fork.hold - 0.2 * m.fork.lift) * m.fork.take;
       normal.lerp(m.fork.normal.applyQuaternion(heading), m.fork.take).normalize();
       dir.lerp(m.fork.long.applyQuaternion(heading), m.fork.take).normalize();
     }
@@ -951,7 +953,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
   }
   if (bones.thumbL) {
     oppose(bones.thumbL, 'L', motion.hold?.left, motion.hold?.grip);
-    oppose(bones.thumbR, 'R', motion.hold?.right, motion.hold?.grip);
+    oppose(bones.thumbR, 'R', motion.fork ?? motion.hold?.right, motion.fork?.close ?? motion.hold?.grip);
   }
   group.updateMatrixWorld(true); u.skeleton.update();
   const grasping = u.mesh.morphTargetInfluences;
@@ -964,7 +966,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const close = smooth(w, 0.365, 0.45);
     gripR = THREE.MathUtils.lerp(relaxed, 0.921 * (0.35 + 0.65 * close), smooth(w, 0, 0.365));
   }
-  if (motion.fork) gripR = 0.96 * motion.fork.grip;
+  if (motion.fork) gripR = motion.fork.close;
   if (motion.curl) gripR = motion.curl;
   if (hold === 'prep') gripR = w * 0.85;
   if (hold === 'cook') {

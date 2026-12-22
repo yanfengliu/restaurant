@@ -29,6 +29,11 @@ export function setFork(mat, compact, tools) {
   return fork;
 }
 
+// Calibrated against the guest's fully curled hand in handle space.
+const shaft = new THREE.Vector3(0, 0, 1);
+const forkPalm = new THREE.Quaternion(-0.23435, -0.17401, 0.1806, 0.93925).normalize();
+const thumbAxis = new THREE.Vector3(0.04478, 0.1235, -0.67791).normalize();
+
 // The fork constrains the palm and its own food. Work backwards from the
 // tines to stay clear of a deep bowl. The changing portion is the same one
 // the kitchen mesh draws. All times are fractions of this diner's bite.
@@ -64,18 +69,21 @@ export function bitePose(meal, progress, distance, mouth) {
   position.y += travel * 0.077;
   rotation.slerp(new THREE.Quaternion(), 1 - hold);
   const grip = smooth(progress, 0.303, 0.471) * smooth(duration - progress, 0, 0.159);
-  // Roll the palm onto the handle, then flex the elbow on the way up.
-  // Fingers share the shaft's position, not its direction. A diner
-  // changes the angle between fork and forearm while twirling pasta.
-  const long = new THREE.Vector3(-0.103 - 0.16 * lift, -0.055 + 0.715 * hold + 0.56 * lift + arc * 0.42,
-    1 - 0.16 * hold - 0.93 * lift - arc * 0.194).normalize();
-  const normal = new THREE.Vector3(-0.064 - 0.706 * hold, -1 + 0.487 * hold + 0.284 * lift,
-    -0.27 * lift + 0.054 * hold);
-  const side = long.clone().cross(normal).normalize();
-  normal.crossVectors(side, long).applyAxisAngle(long, -0.379 * twirl).normalize();
-  const palm = new THREE.Vector3(0, 0, 0.021).applyQuaternion(rotation).add(position);
-  palm.addScaledVector(long, -0.039).addScaledVector(normal, -0.057 + 0.020 * hold).addScaledVector(side, 0.028);
-  return { position, rotation, grip, lift, hold, mouthful: taking * hold, long, palm, normal };
+  // Keep the index pad forward and the thumb near the butt. The hand
+  // turns partway with the fork as the handle rolls between the pads.
+  const roll = hold * (-0.925 - 0.9 * twirl) - 0.43 * lift;
+  const frame = new THREE.Quaternion().setFromAxisAngle(shaft, roll).premultiply(rotation);
+  // The rounded section is wider than it is thick. Follow the changing
+  // width with a lateral shift and a small adjustment of thumb pressure.
+  const s = Math.sin(roll);
+  const shift = s * (0.000569 * s + 0.00226 * Math.cos(roll));
+  const palm = new THREE.Vector3(0.036227 - shift, 0.051936, -0.016).applyQuaternion(frame).add(position);
+  frame.multiply(forkPalm);
+  const long = shaft.clone().applyQuaternion(frame);
+  const normal = new THREE.Vector3(0, -1, 0).applyQuaternion(frame);
+  const close = smooth(grip, 0, 0.66);
+  return { position, rotation, grip, lift, hold, mouthful: taking * hold, long, palm, normal,
+    close, axis: thumbAxis, angle: 0.69052 - 0.06284 * s * s };
 }
 
 export function moveFork(fork, actor) {
