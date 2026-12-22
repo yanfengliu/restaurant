@@ -19,6 +19,7 @@ const rest = asset.bones.map(bone => {
   return { position, quaternion, scale, world, orientation: new THREE.Quaternion().setFromRotationMatrix(world) };
 });
 const names = Object.fromEntries(asset.bones.map((bone, i) => [bone.name, i]));
+const neckUp = up.clone().applyQuaternion(rest[names.neck].orientation.clone().invert());
 
 export function appearanceKey(data, isStaff) {
   const skills = data.skills;
@@ -877,14 +878,32 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
     const glance = motion.gaze + restLook * (working || reply || dining ? 0.028 : 0.159);
     const shoulder = clamp(glance, -1, 1) * (working > 0.02 || motion.touch > 0.02 || motion.carry > 0.02 ? 0 : motion.seated ? 0.154 : 0.11);
     turn(bones.chest, shoulder, up);
-    turn(bones.neck, clamp(glance - shoulder, -0.78, 0.78), up);
+    const rail = service.chairGrip;
+    const check = rail ? smooth(rail.weight, 0.04, 0.84) : 0;
+    const glanceDown = 0.39 * check;
+    const turnToRail = (rail?.side === 'L' ? -1 : 1) * glanceDown;
+    const glanceBlend = initial ? 1 : 1 - Math.exp(-dt * 19);
+    const turnNeck = clamp(glance - shoulder + turnToRail, -0.78, 0.78);
+    motion.neckYaw = THREE.MathUtils.lerp(motion.neckYaw || 0, turnNeck, glanceBlend);
+    turn(bones.neck, motion.neckYaw, up);
     const receiving = parcel ? parcel.hold * (0.065 + 0.253 * parcel.reach) : 0;
-    const note = motion.gesture === 'write' ? motion.actionWeight * (0.271 - 0.12 * (reply?.attention || 0)) : 0;
+    const writing = motion.gesture === 'write' ? motion.actionWeight : 0;
+    const mark = writing ? smooth(motion.writeTime, 0.47, 0.75) - smooth(motion.writeTime, 1.235, 1.476) : 0;
+    const note = writing * (0.278 + 0.25 * mark);
     const listen = reply && !reply.server ? reply.attention : 0;
-    const read = motion.gesture === 'menu' && !reply ? motion.actionWeight * 0.149 : 0;
+    const read = motion.gesture === 'menu' ? motion.actionWeight * 0.34 * (1 - listen) : 0;
+    const attend = note + read + 0.085 * (reply?.nod || 0) - 0.365 * listen;
+    motion.headPitch = THREE.MathUtils.lerp(motion.headPitch || 0, attend, glanceBlend);
     turn(bones.head, -0.48 * balance + 0.30 * working + 0.16 * reachForward + 0.07 * motion.seated +
-      (motion.gesture === 'sandwich' ? -0.309 : 0.078) * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + note + read + receiving +
-      0.085 * (reply?.nod || 0) - 0.365 * listen);
+      (motion.gesture === 'sandwich' ? -0.309 : 0.078) * lift + 0.035 * Math.sin(clock * 2.7 + u.seed) + motion.headPitch + receiving + glanceDown);
+    // A server alongside the chair lies beyond the lower neck's range.
+    // Finish turning at the head without pulling the hands off the card.
+    const aside = reply && !reply.server ? 0.49 * motion.gaze : 0;
+    const ease = initial ? 1 : 1 - Math.exp(-dt * (aside ? 14 : 8.2));
+    motion.headYaw = THREE.MathUtils.lerp(motion.headYaw || 0, aside, ease);
+    if (Math.abs(motion.headYaw) > 0.0001) {
+      bones.head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(neckUp, motion.headYaw));
+    }
     const sinceBlink = (clock + u.seed * 0.83) % (3.2 + (u.seed % 7) * 0.35);
     let blink = smooth(sinceBlink, 0, 0.063) * (1 - smooth(sinceBlink, 0.065, 0.17));
     if (motion.gesture === 'sandwich' && dining) {
@@ -894,6 +913,7 @@ export function updateCharacter(group, { dt = 0, distance = 0, moving = false, s
       const close = smooth(bitePhase, 0.434, 0.473) - smooth(bitePhase, 0.508, 0.563);
       blink = Math.max(blink, lift * 0.17 + close * (blinkAtContact ? 0.83 : 0.18));
     }
+    motion.blink = blink;
     u.mesh.morphTargetInfluences[0] = blink;
     u.mesh.morphTargetInfluences[1] = articulation(service, bitePhase, motion.actionWeight);
   }

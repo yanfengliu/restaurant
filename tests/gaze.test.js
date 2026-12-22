@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DynamicDrawUsage, Ray, Vector3 } from 'three';
+import { DynamicDrawUsage, Quaternion, Ray, Vector3 } from 'three';
+import { createGame, tick } from '../src/engine.js';
+import { focus } from '../src/attention.js';
+import { choreograph, sampleRoute, sampleStride, servicePlan } from '../src/serviceMotion.js';
 import { aimEyes, gazeLids, lookAtPoint, refreshEyes } from '../src/gaze.js';
-import { createCharacter, updateCharacter } from '../src/characters.js';
+import { createCharacter, updateCharacter, updateCharacterPlacement } from '../src/characters.js';
 import { surfaceData, surfaceGeometry } from '../src/characterSurface.js';
 
 const guest = { id: 'guest-12', name: 'Riley' };
@@ -141,5 +144,85 @@ test('a squint preserves the directed gaze and a full blink hides both moving ir
       assert.ok(squint.every((count, i) => count > 16 && count < open[i]), 'both eyes still visible under a partial blink');
       assert.deepEqual(exposed(g, 1, view), [0, 0]);
     }
+  }
+});
+
+// Measure both rendered irises in the moving head frame. Convergence
+// cancels in the average, leaving the direction between the pupils.
+function track(actor) {
+  const { head, mesh, skeleton } = actor.userData, g = mesh.geometry;
+  const bind = skeleton.boneInverses[skeleton.bones.indexOf(head)];
+  const neutral = center(g, 0).add(center(g, 6));
+  const surface = new Vector3(0, g.userData.sight[4] * 0.001, 0.098);
+  return target => {
+    const delta = center(g, 0).add(center(g, 6)).sub(neutral).multiplyScalar(0.5);
+    const aim = new Vector3(delta.x, delta.y, Math.sqrt(0.0118 ** 2 - delta.x ** 2 - delta.y ** 2));
+    const transform = head.matrixWorld.clone().multiply(bind);
+    const origin = surface.clone().applyMatrix4(transform);
+    const angle = target && aim.transformDirection(transform).angleTo(target.clone().sub(origin));
+    return { delta, angle, origin, rotation: head.getWorldQuaternion(new Quaternion()) };
+  };
+}
+
+function exchange(t, start, slot, times, hz) {
+  const game = createGame();
+  tick(game, start);
+  const diner = createCharacter(game.guests[slot], false, true);
+  const worker = createCharacter(game.staff.find(s => s.name === 'Sam'), true, true);
+  const people = new Map([diner, worker].map(a => [a.userData.data.id, a]));
+  t.after(() => { for (const a of people.values()) a.userData.disposeCharacter(); });
+  const read = track(diner), serve = track(worker), dt = 1 / hz;
+  const samples = [];
+  let last, previous, maxEye = 0, maxHead = 0;
+  for (let i = 0; i <= Math.round((times.at(-1) - start) * hz); i++) {
+    if (i) tick(game, dt);
+    for (const a of people.values()) {
+      const u = a.userData;
+      if (last !== game.elapsed) {
+        u.track = sampleRoute(u.track, u.data, game.elapsed, !i);
+        u.plan = servicePlan(game, u.data, id => game.objects.find(o => o.id === id), () => null);
+      }
+      sampleStride(u.track, game.accumulator, u.stride ??= {}, u.plan);
+      const frame = u.frame = choreograph(u, a.rotation.y, game.elapsed + game.accumulator, game.accumulator, dt, !i);
+      const pose = updateCharacterPlacement(a, { ...frame, y: 0.1, dt, reset: !i, interpolated: true });
+      updateCharacter(a, { ...frame, ...pose, moving: pose.moving && (frame.moving || !u.isStaff), dt, support: () => 0.1 });
+    }
+    last = game.elapsed;
+    for (const a of people.values()) focus(a, people, i ? dt : Infinity);
+    const guest = read(serve().origin);
+    const server = serve(guest.origin);
+    if (previous) {
+      for (const [a, b] of [[guest, previous.guest], [server, previous.server]]) {
+        maxEye = Math.max(maxEye, Math.hypot(a.delta.x - b.delta.x, a.delta.y - b.delta.y) * hz);
+        maxHead = Math.max(maxHead, a.rotation.angleTo(b.rotation) * hz);
+      }
+    }
+    previous = { guest, server };
+    if (i !== Math.round((times[samples.length] - start) * hz)) continue;
+    const { writing } = worker.userData.motion;
+    const tip = writing && new Vector3(-0.012, -0.093, 0).applyQuaternion(writing.pencil.orientation)
+      .add(writing.pencil.origin).applyMatrix4(worker.matrixWorld);
+    const error = tip && serve(tip).angle;
+    samples.push({ guest, server, error });
+  }
+  assert.equal(samples.length, times.length);
+  assert.ok(maxEye < 0.115 && maxHead < 9.5, 'no gaze jump ' + [maxEye, maxHead]);
+  const { position } = diner.userData.mesh.geometry.attributes;
+  const version = position.version, blink = diner.userData.mesh.morphTargetInfluences[0];
+  focus(diner, people, 0);
+  assert.equal(position.version, version);
+  assert.equal(diner.userData.mesh.morphTargetInfluences[0], blink, 'pause preserves exact lid closure');
+  return samples;
+}
+
+test('the server follows the pencil between two looks at the diner, and the reader finds the price', t => {
+  for (const hz of [30, 120, 240]) {
+    const [hello, pencil, reply] = exchange(t, 7, 0, [8.75, 9.15, 9.717], hz);
+    assert.ok(hello.server.angle < 0.11 && reply.server.angle < 0.14, 'return to the diner');
+    assert.ok(pencil.error < 0.12 && pencil.server.angle > 0.45, 'look down to write');
+    assert.ok(pencil.guest.angle < 0.09, 'look up at the server');
+    const [dish, price, up] = exchange(t, 21, 1, [23.33, 23.57, 25.08], hz);
+    assert.ok(dish.guest.delta.x > 0.001 && price.guest.delta.x < -0.001, 'scan a raised sheet');
+    assert.ok(dish.guest.delta.y < -0.001 && up.guest.angle < 0.09, 'answer on the other side');
   }
 });

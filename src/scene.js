@@ -6,6 +6,7 @@ import { neighborhood } from './neighborhood.js';
 import { avenue } from './avenue.js';
 import { contactLight } from './contactLight.js';
 import { portraits } from './portraits.js';
+import { focus } from './attention.js';
 import { traffic } from './traffic.js';
 import { receiving } from './receiving.js';
 import { serviceCamera } from './serviceCamera.js';
@@ -624,6 +625,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         x, y: groundAt(x, z), z, heading, dt, paused, reset, interpolated: true,
       });
       u.chairSlide = service.chairSlide || 0;
+      u.focusStep = placement.snap ? Infinity : paused ? 0 : dt;
       u.resetPlacement = false;
       updateCharacter(group, { dt, ...placement, moving: placement.moving && (moving || !u.isStaff), seated, tableDistance, paused, support: groundAt, service });
       if (!u.isStaff && u.data.wareId) serveBite(group);
@@ -632,6 +634,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         u.indicator.quaternion.copy(group.quaternion).invert().multiply(camera.quaternion);
       }
     }
+    for (const group of actors) focus(group, people, group.userData.focusStep);
     let moved = false;
     for (const seat of chairs) {
       if (!seat.parent) continue;

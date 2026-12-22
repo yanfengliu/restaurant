@@ -165,6 +165,12 @@ export function writeOrder(group, weight, wave, reach) {
   m.writing = { page, pencil, waist };
 }
 
+// Local point at the graphite. Both the writing stroke and the server's
+// line of sight follow the same rotating pencil.
+export function pencilTip(pencil, out) {
+  return out.set(-0.012, -0.093, 0).applyQuaternion(pencil.orientation).add(pencil.origin);
+}
+
 export function dressServer(group) {
   const { notebook, motion, data } = group.userData;
   const active = motion.gesture === 'write' && motion.writing;

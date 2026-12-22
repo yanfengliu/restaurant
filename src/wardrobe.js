@@ -188,7 +188,8 @@ void thread(inout vec3 albedo, inout float rough, float kind, vec3 p, vec3 footp
 
 // One standard material across the entire skinned mesh. In addition to the
 // two physical finish parameters, z is positive along a lock of hair,
-// negative over shaved skin, and at least 1024 on a textile panel.
+// negative over shaved skin, near 800 over a moving eye and at least
+// 1024 on a textile panel.
 export function configureCharacterMaterial(material) {
   material.onBeforeCompile = shader => {
     const channels = 'varying vec3 vFinish;\nvarying vec3 vRest;\n';
@@ -197,6 +198,14 @@ export function configureCharacterMaterial(material) {
       `#include <begin_vertex>
        vFinish = finish;
        vRest = position * 1000.0;
+       #if defined(USE_MORPHTARGETS) && defined(USE_COLOR)
+       // The rim of the upper lid shades both the white and the moving
+       // iris. Follow the blink without dulling the two small reflections.
+       if (finish.z > 780.0 && finish.z < 840.0) {
+         float gap = finish.z + 800.0 - vRest.y - 7.8 * morphTargetInfluences[0];
+         vColor.rgb *= mix(vec3(0.43, 0.35, 0.33), vec3(0.94, 0.93, 0.92), smoothstep(-1.15, 6.35, gap));
+       }
+       #endif
        if (finish.z >= 1024.0) {
          vFinish.z = floor(finish.z);
          vRest.x = (fract(finish.z) - 0.5) * 1024.0;
@@ -957,13 +966,13 @@ function portraitEye({ surface, strand, sight }, look, face, s, browRow, { low, 
   const { skin, iris, beard, expression } = look;
   const { eyes, spacing, width, gentle, brow } = face;
   const x = d => s * (spacing + width * d);
-  const sclera = new Color('#e3ded4');
+  const sclera = new Color('#d1ceca');
   const recess = [0, -1.52];
   surface(7, 18, (i, u) => {
     const d = s * (2 * u - 1), y = low(d) + (top(d) - low(d)) * i / 6;
     const tone = tint(sclera, duct, (d < 0 ? 0.91 : 0.64) * Math.abs(d) ** 2.75);
-    const c = shade(tone, [0.68, 0.85, 0.97, 0.96, 0.86, 0.67, 0.41][i]);
-    return [x(d), y, depth(d, y), c, 'head', recess, undefined, 0, 0.28];
+    const c = shade(tone, [0.63, 0.81, 0.94, 0.94, 0.91, 0.79, 0.69][i]);
+    return [x(d), y, depth(d, y), c, 'head', recess, undefined, top(d) - 800, 0.28];
   }, false);
   sight(s * spacing, s * width, eyes, s * slope, () => {
     const radius = [1, 0.938, 0.86, 0.69, 0.53, 0.425, 0];
@@ -976,7 +985,7 @@ function portraitEye({ surface, strand, sight }, look, face, s, browRow, { low, 
       const fibers = 0.16 * cos(9 * a + expression) + 0.12 * sin(6 * a + i * 0.52);
       const light = [0.13, 0.34, 0.9, 1.21, 0.91][i] * (1 - 0.43 * sin(a) + fibers);
       const tone = i > 4 ? shade(ink, 0.39) : shade(i === 4 ? inner : iris, light);
-      return [x(d), y, depth(d, y) + 0.28 + 0.49 * (1 - r * r), tone, 'head', recess, undefined, 0, 0.22];
+      return [x(d), y, depth(d, y) + 0.28 + 0.49 * (1 - r * r), tone, 'head', recess, undefined, top(d) - 800, 0.22];
     });
     for (const [dx, dy, r] of [[-1.81, 1.96, 1.14], [2.34, -1.4, 0.47]]) {
       surface(3, 8, (i, u) => {

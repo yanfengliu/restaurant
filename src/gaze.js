@@ -3,7 +3,8 @@ import rig from './assets/character.json' with { type: 'json' };
 
 const { clamp } = MathUtils;
 const head = rig.bones.find(b => b.name === 'head');
-const bind = new Matrix4().fromArray(head.inverse).invert();
+const restToHead = new Matrix4().fromArray(head.inverse);
+const bind = restToHead.clone().invert();
 const inverse = new Matrix4(), direction = new Vector3();
 const requested = new WeakMap(), cache = new WeakMap();
 
@@ -98,28 +99,42 @@ export function gazeLids(pitch) {
 // metres draws both pupils inward, limited to keep food at the mouth
 // from crossing the eyes. The return value lets the upper lid follow
 // the gaze independently of blinks. Calling with just mesh restores rest.
-export function aimEyes(mesh, yaw = 0, pitch = 0, range = Infinity, amount = 1) {
+export function aimEyes(mesh, yaw = 0, pitch = 0, range = Infinity, amount = 1, dt = Infinity) {
   let target = requested.get(mesh);
   if (!target) {
     if (!yaw && !pitch && !Number.isFinite(range)) return 0;
-    requested.set(mesh, target = new Vector3());
+    requested.set(mesh, target = { x: 0, y: 0, z: 0, current: new Vector3() });
   }
   const weight = clamp(amount || 0, 0, 1);
   const v = vertical(pitch), u = Math.sin(clamp(yaw || 0, -0.46, 0.46)) * Math.sqrt(1 - v * v);
   const near = range > 0 ? Math.min(0.108, 0.032 / range) : 0;
-  target.set(snap(u * weight), snap(v * weight), snap(near * weight));
+  // Resolve a quick glance over several samples. Keep the unsnapped
+  // target for integration, or a slow movement can stall at 240 Hz.
+  const p = target.current;
+  const dx = u * weight - p.x, dy = v * weight - p.y;
+  const alpha = dt === Infinity ? 1 : Math.min(1 - Math.exp(-47 * dt), 9 * dt / Math.max(0.0001, Math.hypot(dx, dy)));
+  p.x += alpha * dx; p.y += alpha * dy;
+  p.z += alpha * (near * weight - p.z);
+  target.x = snap(p.x); target.y = snap(p.y); target.z = snap(p.z);
   refreshEyes(mesh);
-  return weight * gazeLids(pitch);
+  return alpha === 1 ? weight * gazeLids(pitch) : 0.62 * Math.max(0, -p.y);
+}
+
+// Between the two eyes of a conversation partner, even while nodding.
+export function eyeLine(actor, out) {
+  const { head, mesh } = actor.userData;
+  return out.set(0, (mesh.geometry.userData.sight?.[4] ?? 1607) * 0.001, 0.098)
+    .applyMatrix4(restToHead).applyMatrix4(head.matrixWorld);
 }
 
 // Call once the current head pose has reached its world matrix. The eye
 // line on a compact surface is approximated to within 2 mm. Reduce yaw
 // sensitivity for a target directly under the chin.
-export function lookAtPoint(group, point, amount = 1) {
+export function lookAtPoint(group, point, amount = 1, dt = Infinity) {
   const { mesh, bones } = group.userData;
-  if (!point) return aimEyes(mesh);
+  if (!point) return aimEyes(mesh, 0, 0, Infinity, 0, dt);
   const p = direction.copy(point).applyMatrix4(inverse.copy(bones.head.matrixWorld).invert()).applyMatrix4(bind);
   p.y -= (mesh.geometry.userData.sight?.[4] ?? 1607) * 0.001; p.z -= 0.089;
   const yaw = Math.atan2(p.x, Math.max(p.z, 0.8 * Math.abs(p.y)));
-  return aimEyes(mesh, yaw, Math.atan2(p.y, Math.hypot(p.x, p.z)), p.length(), amount);
+  return aimEyes(mesh, yaw, Math.atan2(p.y, Math.hypot(p.x, p.z)), p.length(), amount, dt);
 }
