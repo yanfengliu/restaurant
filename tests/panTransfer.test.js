@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { workbench } from './fixtures/bench.js';
+import { createCuisine } from '../src/cuisine.js';
+import { skillet, skilletGrip, SKILLET } from '../src/skillet.js';
+import { panPlacement, pass } from '../src/kitchen.js';
+import { plateEntree } from '../src/panTransfer.js';
+import { graspHandle } from '../src/turner.js';
+import { createCharacter, updateCharacter } from '../src/characters.js';
+
+const vector = (...args) => new THREE.Vector3(...args);
+function station(t, recipe, angle) {
+  const kit = workbench(t);
+  const source = new THREE.Group(), ingredients = new THREE.Group();
+  const { pan, grip, burner } = skillet(kit);
+  const rotation = angle * Math.PI / 180;
+  source.rotation.y = rotation;
+  const approach = panPlacement({ x: 0, z: 0, rotation: angle },
+    { x: Math.round(Math.sin(rotation)), z: Math.round(Math.cos(rotation)) });
+  grip.rotation.y = skilletGrip(approach, angle);
+  const pose = { blade: vector(), cover: vector() };
+  const plate = vector().copy(pass).applyQuaternion(source.quaternion);
+  return { pose, plate, pan, recipe, grip, burner, approach, base: approach.offset.clone(), source, rotation,
+    ingredients, dish: createCuisine(kit).panFood(ingredients, recipe), start: 0, end: 10 };
+}
+
+test('the tilted skillet keeps its trivet on the range and food lands in the correct dish', t => {
+  for (const [recipe, angle] of [['pasta', 0], ['risotto', 90], ['steak', 180], ['chef-special', 270]]) {
+    const p = station(t, recipe, angle);
+    const { pose, pan, plate, dish, grip, burner, base } = p;
+    let maxRise = 0, nearestRim = 1, last;
+    const previous = new Float32Array(dish.pan.length), point = vector(), before = vector();
+    const { position } = dish.mesh.geometry.attributes;
+    const plane = new THREE.Box3();
+    let speed = 0, frame;
+    for (let i = 0; i <= 180; i++) {
+      const clock = 7 + i / 60;
+      plateEntree(p, clock);
+      pan.updateMatrixWorld();
+      p.ingredients.updateMatrixWorld();
+      assert.ok(grip.localToWorld(point.copy(SKILLET.grip)).distanceTo(pose.grip) < 1e-6);
+      assert.ok(burner.getWorldPosition(point).distanceTo(base) < 1e-6);
+      assert.ok(burner.getWorldQuaternion(new THREE.Quaternion()).angleTo(p.source.quaternion) < 1e-6);
+      if (last) assert.ok(pan.position.distanceTo(last) < 0.018);
+      last = pan.position.clone();
+      maxRise = Math.max(maxRise, pan.position.y - base.y);
+      if (i >= 86 && i <= 110) {
+        plane.makeEmpty();
+        for (const child of pan.children) if (child.isMesh) plane.expandByObject(child, true);
+        nearestRim = Math.min(nearestRim, plane.min.y - plate.y);
+      }
+      for (let j = 0; j < position.count; j++) {
+        point.fromBufferAttribute(position, j).applyMatrix4(dish.mesh.matrixWorld);
+        if (i) speed = Math.max(speed, point.distanceTo(before.fromArray(previous, j * 3)) * 60);
+        point.toArray(previous, j * 3);
+      }
+      if (i === 95) frame = position.array.slice();
+    }
+    assert.ok(maxRise > 0.25 && nearestRim > 0.094, recipe + ' lip clearance ' + nearestRim);
+    assert.ok(speed < 3 && speed > 0.3, recipe + ' peak vertex speed ' + speed);
+    assert.ok(pan.position.distanceTo(base) < 1e-7);
+    assert.ok(p.ingredients.position.distanceTo(plate) < 1e-7);
+    assert.deepEqual(position.array, dish.plated);
+    plateEntree(p, 7 + 95 / 60);
+    assert.deepEqual(position.array, frame);
+    plateEntree(p, 3);
+    assert.ok(!dish.garnish.visible);
+  }
+});
+
+test('both grips stay reachable as Alex guides a pasta bowl and a tasting plate', t => {
+  const actor = createCharacter({ name: 'Alex', role: 'chef' }), u = actor.userData;
+  actor.position.z = 1;
+  actor.rotation.y = Math.PI;
+  t.after(() => u.disposeCharacter());
+  for (const recipe of ['pasta', 'chef-special']) {
+    const p = station(t, recipe, 0);
+    let gap = 0, angle = 0;
+    for (let i = 0; i <= 360; i++) {
+      const clock = 7 + i / 120;
+      plateEntree(p, clock);
+      const hand = p.pose;
+      updateCharacter(actor, { snap: !i, dt: 1 / 120, support: () => 0,
+        service: { clock, action: 'cook', plating: hand } });
+      for (const grip of [graspHandle('pan', false, hand.grip, hand.gripRotation),
+        graspHandle('tool', false, hand.tool, hand.rotation)]) {
+        const wrist = u.bones['hand' + grip.side], forearm = u.bones['forearm' + grip.side];
+        const point = u.palms[grip.side].clone().applyMatrix4(wrist.matrixWorld);
+        gap = Math.max(gap, point.distanceTo(grip.palm));
+        const degrees = wrist.getWorldDirection(vector()).angleTo(forearm.getWorldDirection(vector())) * 180 / Math.PI;
+        angle = Math.max(angle, degrees);
+      }
+    }
+    assert.ok(gap < 0.001, recipe + ' palm gap ' + gap);
+    assert.ok(angle < 55, recipe + ' wrist bend ' + angle);
+  }
+});

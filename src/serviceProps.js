@@ -3,7 +3,7 @@ import { FRYER } from './fryer.js';
 import { fryStation } from './fryMotion.js';
 import { panPlacement, pass, hotRing, plateBurger } from './kitchen.js';
 import { skillet, skilletGrip, SKILLET } from './skillet.js';
-import { setTurner, workPan } from './cookMotion.js';
+import { plateEntree } from './panTransfer.js';
 import { turner } from './turner.js';
 import { RECIPES } from './catalog.js';
 
@@ -122,7 +122,7 @@ function vapour(scene) {
   return mist;
 }
 
-export function createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces }) {
+export function createHearth(scene, { addMesh, material, clearChildren, burgerParts, fryPieces, panFood }) {
   const glow = new THREE.PointLight(0x559bff, 0, 1.68, 2);
   const mist = vapour(scene);
   const cycle = new THREE.Color();
@@ -134,28 +134,20 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     const ingredients = new THREE.Group();
     scene.add(cookware.pan, ingredients);
     const pose = { blade: new THREE.Vector3(), cover: new THREE.Vector3() };
-    return { ...cookware, frying, ingredients, pose, plate: new THREE.Vector3(), start: 0, end: -10 };
+    return { ...cookware, frying, ingredients, pose, base: new THREE.Vector3(), plate: new THREE.Vector3(), start: 0, end: -10 };
   }
 
   function loadFood(record, recipe) {
     if (record.recipe === recipe) return;
     clearChildren(record.ingredients);
     record.recipe = recipe;
-    record.parts = null;
+    record.parts = record.dish = record.flow = null;
     if (!recipe) return;
     if (recipe === 'burger') {
       record.parts = burgerParts(record.ingredients);
       return;
     }
-    const meat = recipe === 'steak';
-    const g = record.ingredients;
-    const contact = SKILLET.floorY + (meat ? 0.015 : 0.006);
-    cyl(g, meat ? 0.099 : 0.157, meat ? 0.03 : 0.012, material(meat ? '#703720' : '#dc9835'), 0, contact, 0.009, 17);
-    for (let i = 0; i < 5; i++) {
-      const piece = box(g, 0.015, 0.006, meat ? 0.15 : 0.12,
-        meat ? palette.soil : i % 2 ? palette.leaf : palette.red, 0.029 * (i - 2), contact + (meat ? 0.017 : 0.008), 0);
-      piece.rotation.y = meat ? 0.13 : i * 1.8;
-    }
+    record.dish = panFood(record.ingredients, recipe);
   }
 
   function update(game, objects, reset) {
@@ -181,6 +173,7 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
         record.pan.position.copy(FRYER.contact).setY(FRYER.oilY - 0.1).applyQuaternion(source.quaternion).add(source.position);
         record.fryer = fryStation(source, record.ingredients, fryPieces(record.ingredients), material);
       }
+      record.base.copy(record.pan.position);
       record.plate.copy(pass).applyQuaternion(source.quaternion).add(source.position);
       pans.set(id, record);
     }
@@ -191,11 +184,13 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
       if (!record || !cook || cook.path.length || cook.blocked) continue;
       const source = record.source;
       const placement = panPlacement(source.userData.data, cook);
-      record.pan.rotation.y = placement.yaw;
+      record.pan.rotation.set(0, placement.yaw, 0);
       if (!record.frying) {
         record.grip.rotation.y = skilletGrip(placement, source.userData.data.rotation, source.userData.island);
-        record.burner.rotation.y = source.rotation.y - placement.yaw;
-        record.pan.position.copy(placement.offset).add(source.position);
+        record.burner.rotation.set(0, source.rotation.y - placement.yaw, 0);
+        record.burner.position.set(0, 0, 0);
+        record.base.copy(placement.offset).add(source.position);
+        record.pan.position.copy(record.base);
       }
       record.active = true;
       record.start = now - order.progress;
@@ -206,20 +201,24 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
         continue;
       }
       loadFood(record, order.recipeId);
+      if (record.approach?.yaw !== placement.yaw) record.flow = null;
       record.approach = placement;
       poses.set(cook.id, record.pose);
       if (record.parts) {
         record.ingredients.position.set(0, 0, 0);
         record.ingredients.rotation.set(0, 0, 0);
         for (const mesh of record.parts) mesh.rotation.y = record.rotation;
-      } else {
-        record.ingredients.position.copy(record.pan.position);
-        record.ingredients.rotation.copy(record.pan.rotation);
       }
     }
     for (const record of pans.values()) {
       if (record.active || record.frying) continue;
-      if (record.recipe) record.end = Math.min(now, record.end);
+      if (record.recipe) {
+        record.end = Math.min(now, record.end);
+        record.pan.position.copy(record.base);
+        record.pan.rotation.set(0, record.approach.yaw, 0);
+        record.burner.position.set(0, 0, 0);
+        record.burner.rotation.set(0, record.rotation - record.approach.yaw, 0);
+      }
       loadFood(record, null);
     }
   }
@@ -229,21 +228,19 @@ export function createHearth(scene, { addMesh, cyl, box, softBox, material, pale
     mist.material.uniforms.clock.value = clock;
     for (const p of pans.values()) {
       p.pan.visible = !p.frying;
+      const lift = p.dish ? plateEntree(p, clock) : 0;
       if (p.jets) {
-        p.jets.visible = p.active;
+        p.jets.visible = p.active && lift < 0.16;
         if (p.active) p.jets.scale.y = 0.954 + 0.029 * Math.sin(clock * 22) + 0.017 * Math.cos(clock * 33.33);
       }
       p.ingredients.visible = p.active;
       if (p.fryer?.draw(p.active, clock - p.start, p.end - clock)) moved = true;
       if (p.parts) {
         plateBurger(p.parts, p.pan.position, p.plate, p.rotation, p.end - clock, p.pose, p.approach);
-      } else if (p.active && !p.frying) {
-        workPan(p.pose, p.pan.position, p.approach.yaw, p.approach.flip, p.end - clock, 0.018);
-        setTurner(p.pose);
       }
-      if (p.active && !p.frying && !glow.intensity) {
+      if (p.jets?.visible && !glow.intensity) {
         glow.intensity = 0.18 * p.jets.scale.y;
-        glow.position.copy(p.pan.position); glow.position.y += SKILLET.portY + 0.008;
+        glow.position.copy(p.base); glow.position.y += SKILLET.portY + 0.008;
       }
       if (!p.active && (clock - p.end > 1.25 || p.end > clock)) continue;
       if (mist.count >= mist.instanceMatrix.count) continue;

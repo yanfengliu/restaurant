@@ -449,7 +449,7 @@ function panShape(geometry, recipe, cuts) {
     attr.needsUpdate = true;
   }
   let priorHeat, priorPlate = 0;
-  return (heat, plate) => {
+  function shape(heat, plate) {
     if (heat === priorHeat && plate === priorPlate) return;
     if (heat !== priorHeat) blend(color, raw, cooked, heat);
     if (plate !== priorPlate) {
@@ -467,7 +467,8 @@ function panShape(geometry, recipe, cuts) {
     }
     priorHeat = heat;
     priorPlate = plate;
-  };
+  }
+  return { shape, pan, plated };
 }
 
 // Tiny caps break the liquid at staggered times. Anchor the pepper and
@@ -665,7 +666,7 @@ export function createCuisine({ addMesh, material }) {
     else entree(food, 3, recipe === 'chef-special', trim, cuts);
     const gloss = material('#ffffff', { vertexColors: true, roughness: 0.32 });
     const mesh = addMesh(parent, food.geometry(), gloss), garnish = addMesh(parent, trim.geometry(), finish);
-    const shape = panShape(mesh.geometry, recipe, cuts);
+    const { shape, pan, plated } = panShape(mesh.geometry, recipe, cuts);
     const sizzle = new Sculpture(), caps = [];
     panJuices(sizzle, mesh, recipe, cuts, caps);
     const foam = addMesh(mesh, sizzle.geometry(), gloss);
@@ -701,7 +702,7 @@ export function createCuisine({ addMesh, material }) {
       garnish.position.y = wet ? 0.028 * (1 - drop) : 0;
     }
     update(0);
-    return { mesh, garnish, update };
+    return { mesh, garnish, update, pan, plated, cuts };
   }
 
   function burgerParts(parent) {

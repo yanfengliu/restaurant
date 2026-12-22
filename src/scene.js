@@ -158,7 +158,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       for (let i = 0; i < 4; i++) sphere(group, 0.028, material(i % 2 ? '#70944c' : '#b54f35'), x + Math.cos(i * 1.9) * 0.08, y + 0.05, z + Math.sin(i * 1.9) * 0.08);
     }
   }
-  const { ingredientModel, wareModel, burgerParts, fryPieces, morsel } = createCuisine({ addMesh, material });
+  const { ingredientModel, wareModel, burgerParts, fryPieces, panFood, morsel } = createCuisine({ addMesh, material });
   function dishModel(id){return wareModel(['pasta','risotto'].includes(id)?'bowl':'plate',{recipeId:id});}
   function cabinet(group, top = 0.87, depth = 0.8) {
     box(group, 0.83, top - 0.12, depth, palette.steel, 0, top / 2, 0);
@@ -433,7 +433,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   const utensils = createUtensils(tools);
   const contacts = ambientContacts(scene);
   const rinse = createRinse(scene, lights);
-  const hearth = createHearth(scene, { addMesh, cyl, box, softBox, material, palette, clearChildren, burgerParts, fryPieces });
+  const hearth = createHearth(scene, { addMesh, material, clearChildren, burgerParts, fryPieces, panFood });
   let actors = [], pedestrians = [];
   function makePerson(data, staff) {
     const group = personModel(data, staff);
