@@ -81,7 +81,10 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   };
 
   function painted(name, size, draw, finish = {}, height = size) {
-    const map = new THREE.CanvasTexture(swatch(size, draw, height));
+    // Keep the grain passes on the CPU. A synchronous GPU readback here
+    // can stall the first frame while the driver compiles scene materials.
+    const readback = name === 'marina' || name === 'plaster' || name === 'lettering';
+    const map = new THREE.CanvasTexture(swatch(size, draw, height, readback));
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
@@ -1085,6 +1088,7 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
     }
   }
 
+  let warmed = false;
   function draw(dt) {
     if (disposed || (!needsRender && !game?.speed)) return;
     refreshGeometry();
@@ -1101,6 +1105,12 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
         target.z += (person.position.z - target.z) * blend;
         updateCamera(); refreshGeometry();
       }
+    }
+    if (!warmed) {
+      // Submit the full set of programs together. Even the currently
+      // invisible tools will be needed as soon as the staff start work.
+      renderer.compile(scene, camera);
+      warmed = true;
     }
     renderer.render(scene, camera);
   }

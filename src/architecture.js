@@ -88,7 +88,8 @@ export function architecture({ material, painted, palette: p, box, cyl, addMesh,
   const alabaster = material('#fff1c9', { emissive: '#ffb045', emissiveIntensity: 1.52, roughness: 0.32 });
   const fresco = painted('marina', 1024, mural, { roughness: 0.88 }, 512);
   const stucco = painted('plaster', 384, limewash, { roughness: 0.91 }, 512);
-  const sconces = painted('lit-plaster', 384, limewash, { roughness: 0.91 }, 512);
+  const sconces = material('#ffffff', { emissive: '#ffb453', roughness: 0.91 });
+  sconces.map = stucco.map;
   // Irradiance from the wall lamp falls with distance and angle to the
   // plaster surface. Both faces have a lamp 0.206 m from the wall.
   const pool = painted('wall-light', 128, ctx => {
@@ -202,7 +203,7 @@ export function architecture({ material, painted, palette: p, box, cyl, addMesh,
     box(low, 0.183, 0.008, 0.183, bead, 0, 0.308, 0);
   }
 
-  function awning(parent, tint, x, h, z) {
+  function arch(parent, tint, x, h, z) {
     // A round brass head over a structural wooden arch.
     const mesh = addMesh(parent, new THREE.TorusGeometry(0.393, 0.038, 8, 28, Math.PI), tint, x, h, z);
     blocking(mesh);
@@ -230,7 +231,7 @@ export function architecture({ material, painted, palette: p, box, cyl, addMesh,
     span.closePath();
     const lintel = new THREE.ExtrudeGeometry(span, { depth: 0.168, bevelEnabled: false, curveSegments: 14 });
     blocking(addMesh(parent, lintel, butter, 0, 0, -0.084));
-    awning(parent, teal, 0, h, 0);
+    arch(parent, teal, 0, h, 0);
     for (const sign of pairs) {
       blocking(box(parent, 0.083, h - 0.76, 0.169, butter, sign * 0.4585, (h + 0.76) / 2, 0));
       blocking(box(parent, 0.059, h - 0.742, 0.118, teal, sign * 0.387, (h + 0.742) / 2, 0));

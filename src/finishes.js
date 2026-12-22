@@ -8,11 +8,11 @@ export function brush(seed) {
   };
 }
 
-export function swatch(size, draw, height = size) {
+export function swatch(size, draw, height = size, readPixels = false) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: readPixels });
   ctx.save();
   draw(ctx, brush(775));
   ctx.restore();
