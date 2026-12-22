@@ -87,7 +87,7 @@ app.innerHTML = `
       </div>
       <div class="session">
         <div class="clock-tray enamel">
-          <div class="date-group">${icon('calendar')}<strong id="day"></strong></div>
+          <div class="date-group">${icon('calendar')}<span><strong id="day"></strong><span id="service-label" role="status" hidden>Paused</span></span></div>
           <div class="time-controls" aria-label="Simulation speed">
             <button class="icon-button pause-button" data-action="pause" title="Pause or resume (Space)" aria-label="Pause or resume"></button>
             ${[1, 2, 3].map((speed) => `<button class="speed-button" data-action="speed" data-speed="${speed}" aria-label="${speed} times speed">${speed}×</button>`).join('')}
@@ -99,7 +99,6 @@ app.innerHTML = `
           <button class="icon-button help-button" data-action="help" title="How to play (?)" aria-label="How to play">${icon('help')}</button>
           <button class="icon-button" data-action="settings" title="Save, load, or start a new restaurant" aria-label="Game settings">${icon('settings')}</button>
         </div>
-        <span id="service-label" role="status" hidden>Paused</span>
       </div>
     </header>
     <aside id="construction-hint" class="construction-hint" role="status" hidden></aside>
@@ -231,11 +230,19 @@ function personArt(person) {
 }
 
 const taskLabel = (group) => ({ serving: 'Serving', cooking: 'Cooking', dishwashing: 'Dishwashing', cleaning: 'Cleaning' })[group];
-const employeeTask = (staff) => staff.blockedReason || ({ 'machine-collect': 'Collecting dirty dishes', 'machine-load': 'Loading dishwasher', 'machine-unload': 'Collecting clean dishes', 'machine-return': 'Returning clean dishes' })[staff.task] || staff.task;
-const prioritySymbol = (priority) => ({ normal: '', high: '▲', off: '×', low: '▼' })[priority];
+const taskNames = {
+  idle: 'Watching the room', 'taking-order': 'Taking an order', pickup: 'Picking up a dish', serving: 'Serving a guest',
+  cooking: 'Cooking', cleaning: 'Cleaning', 'dish-collect': 'Clearing a table',
+  'dish-to-sink': 'Taking dishes to the sink', 'dish-wash': 'Washing a dish', 'dish-return': 'Putting away a dish',
+  'machine-collect': 'Collecting dirty dishes', 'machine-load': 'Loading the dishwasher',
+  'machine-unload': 'Unloading the dishwasher', 'machine-return': 'Returning clean dishes',
+  'meal-dispose': 'Clearing a canceled order',
+};
+const employeeTask = staff => staff.blockedReason || taskNames[staff.task] || staff.task;
+const priorityLabel = { normal: 'Normal', high: '▲ High', off: '× Off', low: '▼ Low' };
 function priorityButton(staff, group) {
   const priority = staff.priorities[group];
-  return `<button class="priority-button priority-${priority}" data-action="priority" data-id="${escapeHtml(staff.id)}" data-group="${group}" aria-label="${escapeHtml(staff.name)} ${taskLabel(group)} priority: ${priority}" title="${taskLabel(group)}: ${priority}. Click for normal → high → off → low.">${prioritySymbol(priority)}</button>`;
+  return `<button class="priority-button priority-${priority}" data-action="priority" data-id="${escapeHtml(staff.id)}" data-group="${group}" aria-label="${escapeHtml(staff.name)} ${taskLabel(group)} priority: ${priority}" title="${taskLabel(group)}: ${priority}. Click for normal → high → off → low.">${priorityLabel[priority]}</button>`;
 }
 
 function skillBars(person) {
@@ -246,13 +253,23 @@ function windowHeading(title, closeAction) {
   return `<div class="panel-heading"><span>${title}</span><button class="close-button" data-action="${closeAction}" aria-label="Close ${title}">${icon('close')}</button></div>`;
 }
 
+const windowContent = new WeakMap();
 function paintWindow(element, html) {
-  if (element.innerHTML === html) return;
-  const scrollTop = element.scrollTop;
-  const positions = [...element.querySelectorAll('.panel-body, .supply-body, .ingredient-list, .dish-grid, .staff-list')].map((node) => node.scrollTop);
+  if (windowContent.get(element) === html && !element.querySelector('input')) return;
+  // A live inventory refresh can arrive while the user is tabbing through
+  // controls. Restore the same action by identity and preserve its scroll area.
+  const active = element.contains(document.activeElement) ? document.activeElement : null;
+  const identity = node => JSON.stringify(node.dataset);
+  const selector = '.panel-body, .supply-body, .ingredient-list, .dish-grid, .dish-detail, .staff-list, .inspector-content';
+  const positions = [...element.querySelectorAll(selector)].map(node => node.scrollTop);
   element.innerHTML = html;
-  element.scrollTop = scrollTop;
-  [...element.querySelectorAll('.panel-body, .supply-body, .ingredient-list, .dish-grid, .staff-list')].forEach((node, index) => { node.scrollTop = positions[index] || 0; });
+  windowContent.set(element, html);
+  element.querySelectorAll(selector).forEach((node, index) => { node.scrollTop = positions[index] || 0; });
+  if (active?.dataset.action) {
+    const previous = identity(active);
+    const next = [...element.querySelectorAll('[data-action]')].find(node => identity(node) === previous);
+    next?.focus({ preventScroll: true });
+  }
 }
 
 function deliveryStatus(delivery, cost, label) {
@@ -286,7 +303,7 @@ function renderIngredients(supplies) {
   if (!ui.ingredientsOpen) return;
   supplies ||= getSupplies(game);
   const rows = supplies.ingredients.filter((row) => row.storageKind === ui.ingredientStorage);
-  paintWindow(panel, windowHeading('Ingredients', 'toggle-ingredients') + `<div class="supply-body">${supplyAlerts(supplies.shortages.ingredients)}<label class="storage-selector"><span class="sr-only">Ingredient storage</span><select id="ingredient-storage" aria-label="Ingredient storage"><option value="shelf" ${ui.ingredientStorage === 'shelf' ? 'selected' : ''}>Shelf</option><option value="fridge" ${ui.ingredientStorage === 'fridge' ? 'selected' : ''}>Fridge</option></select></label><div class="ingredient-list">${rows.map((row) => `<article class="ingredient-row" title="${escapeHtml(row.blockedReason || `${row.onHand} on hand · ${row.storageFree} free storage units`)}"><div class="ingredient-label">${itemArt('ingredient-' + row.id)}<strong>${escapeHtml(row.name)}</strong><small>${money(row.unitPrice)}</small></div><div class="quantity-controls"><button data-action="ingredient-batch" data-id="${row.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(row.name)} batch" ${row.batchQuantity <= 0 ? 'disabled' : ''}>−</button><output aria-label="${escapeHtml(row.name)} delivery batch">${row.batchQuantity}</output><button data-action="ingredient-batch" data-id="${row.id}" data-delta="1" aria-label="Increase ${escapeHtml(row.name)} batch" ${!row.storageAvailable || row.batchQuantity >= row.batchLimit ? 'disabled' : ''}>+</button></div></article>`).join('')}</div><p class="supply-note">Quantities are recurring batches. Payment is taken when goods arrive.</p>${deliveryStatus(supplies.deliveries.ingredient, supplies.deliveries.ingredient.scheduledCost)}</div>`);
+  paintWindow(panel, windowHeading('Ingredients', 'toggle-ingredients') + `<div class="supply-body">${supplyAlerts(supplies.shortages.ingredients)}<label class="storage-selector"><span>Storage</span><select id="ingredient-storage" aria-label="Ingredient storage"><option value="shelf" ${ui.ingredientStorage === 'shelf' ? 'selected' : ''}>Shelf</option><option value="fridge" ${ui.ingredientStorage === 'fridge' ? 'selected' : ''}>Fridge</option></select></label><div class="ingredient-list">${rows.map((row) => `<article class="ingredient-row" title="${escapeHtml(row.blockedReason || `${row.onHand} on hand · ${row.storageFree} free storage units`)}"><div class="ingredient-label">${itemArt('ingredient-' + row.id)}<strong>${escapeHtml(row.name)}</strong><small>${money(row.unitPrice)}</small></div><div class="quantity-controls"><button data-action="ingredient-batch" data-id="${row.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(row.name)} batch" ${row.batchQuantity <= 0 ? 'disabled' : ''}>−</button><output aria-label="${escapeHtml(row.name)} delivery batch">${row.batchQuantity}</output><button data-action="ingredient-batch" data-id="${row.id}" data-delta="1" aria-label="Increase ${escapeHtml(row.name)} batch" ${!row.storageAvailable || row.batchQuantity >= row.batchLimit ? 'disabled' : ''}>+</button></div></article>`).join('')}</div><p class="supply-note">Quantities are recurring batches. Payment is taken when goods arrive.</p>${deliveryStatus(supplies.deliveries.ingredient, supplies.deliveries.ingredient.scheduledCost)}</div>`);
 }
 
 function renderInventory(supplies) {
@@ -294,12 +311,33 @@ function renderInventory(supplies) {
   panel.hidden = !ui.inventoryOpen;
   if (!ui.inventoryOpen) return;
   supplies ||= getSupplies(game);
-  paintWindow(panel, windowHeading('Inventory', 'toggle-inventory') + `<div class="supply-body">${supplyAlerts(supplies.shortages.ingredients)}<h3 class="inventory-label">Ingredients on hand</h3><div class="stock-grid">${supplies.ingredients.map((row) => `<div class="stock-count ${row.onHand === 0 ? 'empty' : ''}" title="${escapeHtml(row.name)}: ${row.onHand} on hand, ${row.usable} usable">${itemArt('ingredient-' + row.id)}<strong>${row.onHand}</strong></div>`).join('')}</div><h3 class="inventory-label">Clean tableware in cabinets</h3><div class="stock-grid">${supplies.tableware.map((row) => `<div class="stock-count ${row.clean === 0 ? 'empty' : ''}" title="${escapeHtml(row.name)}: ${row.clean} clean in cabinets, ${row.usable} usable, ${row.inUse} in use, ${row.dirty} dirty (including ${row.rackDirty || 0} waiting and ${row.rackWashing || 0} washing in racks), ${row.returning} returning (including ${row.cleanReady || 0} clean in racks), ${row.queued} pending">${itemArt('ware-' + row.id)}<strong>${row.clean}</strong></div>`).join('')}</div>${supplies.dishwashers?.length ? `<h3 class="inventory-label">Dishwashers</h3>${supplies.dishwashers.map((machine) => dishwasherSummary(machine)).join('')}${dishwasherShortage(supplies)}` : ''}</div>`);
+  paintWindow(panel, windowHeading('Inventory', 'toggle-inventory') + `<div class="supply-body">${supplyAlerts(supplies.shortages.ingredients)}<h3 class="inventory-label">Ingredients on hand</h3><div class="stock-grid">${supplies.ingredients.map((row) => `<div class="stock-count ${row.onHand === 0 ? 'empty' : ''}" title="${escapeHtml(row.name)}: ${row.onHand} on hand, ${row.usable} usable">${itemArt('ingredient-' + row.id)}<strong>${row.onHand}</strong><small>${escapeHtml(row.name)}</small></div>`).join('')}</div><h3 class="inventory-label">Clean tableware in cabinets</h3><div class="stock-grid">${supplies.tableware.map((row) => `<div class="stock-count ${row.clean === 0 ? 'empty' : ''}" title="${escapeHtml(row.name)}: ${row.clean} clean in cabinets, ${row.usable} usable, ${row.inUse} in use, ${row.dirty} dirty (including ${row.rackDirty || 0} waiting and ${row.rackWashing || 0} washing in racks), ${row.returning} returning (including ${row.cleanReady || 0} clean in racks), ${row.queued} pending">${itemArt('ware-' + row.id)}<strong>${row.clean}</strong><small>${escapeHtml(row.name)}</small></div>`).join('')}</div>${supplies.dishwashers?.length ? `<h3 class="inventory-label">Dishwashers</h3>${supplies.dishwashers.map((machine) => dishwasherSummary(machine)).join('')}${dishwasherShortage(supplies)}` : ''}</div>`);
 }
 
 function renderTableware() {
   const supplies = getSupplies(game);
   return `<div class="tableware-grid">${supplies.tableware.map((row) => `<article class="tableware-card"><h3>${escapeHtml(row.name)}</h3>${itemArt('ware-' + row.id)}<strong>${money(row.unitPrice)}</strong><div class="quantity-controls"><button data-action="tableware-order" data-id="${row.id}" data-delta="-1" aria-label="Cancel pending ${escapeHtml(row.name)}" ${!row.canCancel ? 'disabled' : ''}>−</button><button data-action="tableware-order" data-id="${row.id}" data-delta="1" aria-label="Order ${escapeHtml(row.name)}" ${!row.canAdd ? 'disabled' : ''} title="Prepay ${money(row.unitPrice)}; requires an available cabinet slot">+</button></div><small>${row.clean} clean · ${row.queued} pending</small></article>`).join('')}</div><div class="tableware-queue" aria-label="Pending tableware">${supplies.tableware.filter((row) => row.queued > 0).map((row) => `<span>${itemArt('ware-' + row.id)}<strong>${row.queued}</strong></span>`).join('') || '<span>No pending tableware</span>'}</div>${deliveryStatus(supplies.deliveries.tableware, undefined, 'Tableware delivery')}${dishwasherShortage(supplies)}<p class="supply-note">Plus prepays ${money(15)} per item. Minus refunds pending items only. Delivered tableware is reusable.</p>`;
+}
+
+function tickets() {
+  const rows = game.orders.slice(0, 3).map(order => {
+    const name = RECIPES.find(dish => dish.id === order.recipeId)?.name || order.recipeId;
+    const guest = game.guests.find(person => person.id === order.guestId);
+    const worker = game.staff.find(person => person.id === (order.waiterId || order.staffId));
+    const subject = worker || guest;
+    const phase = worker?.task === 'serving' ? 'On the way'
+      : order.state === 'cooking' ? 'Cooking'
+      : order.state === 'ready' ? 'Ready' : 'Waiting';
+    return subject ? `<button data-action="locate" data-id="${escapeHtml(subject.id)}" title="Follow ${escapeHtml(subject.name)}">
+      <strong>${escapeHtml(name)}</strong><span>${escapeHtml(subject.name)} · ${phase}</span>${icon('arrow')}
+    </button>` : '';
+  });
+  const seated = game.guests.filter(g => g.state === 'eating').length;
+  return `<section class="tickets" aria-label="Active orders">
+    <h3>Live orders <span>${game.orders.length}</span></h3>
+    ${rows.join('') || `<p>No orders in the kitchen.</p><small>${seated ? seated + (seated === 1 ? ' guest eating' : ' guests eating') : game.open ? 'Open for service' : 'Closed to new guests'}</small>`}
+    ${game.orders.length > rows.length ? `<small>+ ${game.orders.length - rows.length} more</small>` : ''}
+  </section>`;
 }
 
 function renderMenu() {
@@ -311,15 +349,15 @@ function renderMenu() {
   return `<div class="menu-layout"><div class="dish-grid" aria-label="Recipes">${RECIPES.map((dish) => {
     const row = statuses.find((entry) => entry.recipeId === dish.id);
     const price = game.menu.find((entry) => entry.recipeId === dish.id).price;
-    return `<button class="dish-card ${ui.recipeId === dish.id ? 'selected' : ''} ${row.enabled ? 'enabled' : ''} ${!row.unlocked ? 'locked' : ''}" data-action="select-recipe" data-id="${dish.id}" aria-label="Select ${escapeHtml(dish.name)}" title="${escapeHtml(dish.name)} · ${row.enabled ? 'On menu' : row.status}">${itemArt('dish-' + dish.id)}<strong>${money(price)}</strong><small>${escapeHtml(dish.name)}</small>${row.enabled ? '<span class="on-menu-mark">✓</span>' : ''}</button>`;
-  }).join('')}</div><article class="dish-detail"><h2>${escapeHtml(recipe.name)}</h2>${itemArt('dish-' + recipe.id)}<button class="menu-toggle ${status.enabled ? 'remove' : ''}" data-action="recipe" data-recipe="${recipe.id}" aria-label="${status.enabled ? 'Remove' : 'Add'} ${escapeHtml(recipe.name)} ${status.enabled ? 'from' : 'to'} menu" ${!status.enabled && !status.canEnable ? 'disabled' : ''}>${status.enabled ? 'Remove from menu' : 'Add to menu'}</button><div class="dish-price"><button data-action="recipe-price" data-id="${recipe.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(recipe.name)} price">−</button><label><span class="sr-only">${escapeHtml(recipe.name)} price</span><input type="number" aria-label="${escapeHtml(recipe.name)} price" data-price="${recipe.id}" min="1" max="150" step="1" value="${menuEntry.price}" /></label><button data-action="recipe-price" data-id="${recipe.id}" data-delta="1" aria-label="Increase ${escapeHtml(recipe.name)} price">+</button></div>${[['equipment', 'Equipment'], ['ingredient', 'Ingredients'], ['tableware', 'Tableware']].map(([kind, title]) => `<section class="requirement-section"><h3>${title}</h3><div class="requirement-cards">${status.requirements.filter((requirement) => requirement.kind === kind).map((requirement) => `<div class="requirement-card ${requirement.met ? '' : 'missing'}" title="${escapeHtml(requirement.reason || requirement.label)}" aria-label="${escapeHtml(requirement.label)}: ${requirement.available} available, ${requirement.required} required">${itemArt(kind === 'ingredient' ? 'ingredient-' + requirement.id : kind === 'tableware' ? 'ware-' + requirement.id : requirement.id)}<small>${requirement.available}/${requirement.required}</small></div>`).join('')}</div></section>`).join('')}<p class="recipe-status ${status.canPrepare ? 'ready' : 'shortage'}">${!status.unlocked ? `Serve ${recipe.unlock} guests to unlock this recipe.` : status.canPrepare ? 'Ready to prepare.' : escapeHtml(status.missing.map((requirement) => requirement.reason || requirement.label).join(' · '))}${status.enabled && !status.canPrepare ? '<br>Still on the menu. Orders wait until supplies are ready.' : ''}</p></article></div>`;
+    return `<button class="dish-card ${ui.recipeId === dish.id ? 'selected' : ''} ${row.enabled ? 'enabled' : ''} ${!row.unlocked ? 'locked' : ''}" data-action="select-recipe" data-id="${dish.id}" aria-label="Select ${escapeHtml(dish.name)}" title="${escapeHtml(dish.name)} · ${row.enabled ? 'On menu' : row.status}">${itemArt('dish-' + dish.id)}<strong>${money(price)}</strong><small>${escapeHtml(dish.name)}</small>${row.enabled ? '<span class="on-menu-mark">✓</span>' : !row.unlocked ? `<span class="unlock-mark">Serve ${dish.unlock}</span>` : ''}</button>`;
+  }).join('')}${tickets()}</div><article class="dish-detail"><h2>${escapeHtml(recipe.name)}</h2>${itemArt('dish-' + recipe.id)}<button class="menu-toggle ${status.enabled ? 'remove' : ''}" data-action="recipe" data-recipe="${recipe.id}" aria-label="${status.enabled ? 'Remove' : 'Add'} ${escapeHtml(recipe.name)} ${status.enabled ? 'from' : 'to'} menu" ${!status.enabled && !status.canEnable ? 'disabled' : ''}>${status.enabled ? 'Remove from menu' : 'Add to menu'}</button><div class="dish-price"><button data-action="recipe-price" data-id="${recipe.id}" data-delta="-1" aria-label="Decrease ${escapeHtml(recipe.name)} price">−</button><label><span class="sr-only">${escapeHtml(recipe.name)} price</span><input type="number" aria-label="${escapeHtml(recipe.name)} price" data-price="${recipe.id}" min="1" max="150" step="1" value="${menuEntry.price}" /></label><button data-action="recipe-price" data-id="${recipe.id}" data-delta="1" aria-label="Increase ${escapeHtml(recipe.name)} price">+</button></div>${[['equipment', 'Equipment'], ['ingredient', 'Ingredients'], ['tableware', 'Tableware']].map(([kind, title]) => `<section class="requirement-section"><h3>${title}</h3><div class="requirement-cards">${status.requirements.filter((requirement) => requirement.kind === kind).map((requirement) => `<div class="requirement-card ${requirement.met ? '' : 'missing'}" title="${escapeHtml(requirement.reason || requirement.label)}" aria-label="${escapeHtml(requirement.label)}: ${requirement.available} available, ${requirement.required} required">${itemArt(kind === 'ingredient' ? 'ingredient-' + requirement.id : kind === 'tableware' ? 'ware-' + requirement.id : requirement.id)}<small>${requirement.available}/${requirement.required}</small></div>`).join('')}</div></section>`).join('')}<p class="recipe-status ${status.canPrepare ? 'ready' : 'shortage'}">${!status.unlocked ? `Serve ${recipe.unlock} guests to unlock this recipe.` : status.canPrepare ? 'Ready to prepare.' : escapeHtml(status.missing.map((requirement) => requirement.reason || requirement.label).join(' · '))}${status.enabled && !status.canPrepare ? '<br>Still on the menu. Orders wait until supplies are ready.' : ''}</p></article></div>`;
 }
 
 function renderStaff() {
   const stats = getStats(game);
   const tabs = `<div class="staff-tabs" role="tablist" aria-label="Employee management"><button role="tab" aria-selected="${ui.staffTab === 'priorities'}" data-action="staff-tab" data-tab="priorities">Priorities</button><button role="tab" aria-selected="${ui.staffTab === 'hire'}" data-action="staff-tab" data-tab="hire">Hire employees</button></div>`;
   if (ui.staffTab === 'hire') return tabs + `<div class="candidate-grid">${game.candidates.map((candidate) => `<article class="candidate-card">${personArt(candidate)}<h3>${escapeHtml(candidate.name)}</h3><strong>${money(candidate.monthlyWage)} / month</strong>${skillBars(candidate)}<button data-action="hire-candidate" data-id="${candidate.id}" aria-label="Hire ${escapeHtml(candidate.name)}">Hire</button></article>`).join('')}</div><p class="supply-note">Choose an employee, then click clear owned ground to place them. Salary is quoted per month and paid daily.</p>`;
-  return tabs + `<div class="priorities-table"><div class="priority-head"><span>Employee</span>${TASK_GROUPS.map((group) => `<span>${taskLabel(group)}</span>`).join('')}<span></span></div><div class="staff-list">${game.staff.map((staff) => `<div class="priority-row"><div class="employee-label">${personArt(staff)}<span><strong>${escapeHtml(staff.name)}</strong><small>${money(staff.monthlyWage)} / month</small><small>${escapeHtml(employeeTask(staff))}</small></span></div>${TASK_GROUPS.map((group) => priorityButton(staff, group)).join('')}<button class="icon-button subtle" data-action="fire" data-id="${staff.id}" aria-label="Dismiss ${escapeHtml(staff.name)}" title="Dismiss employee">${icon('close')}</button></div>`).join('') || '<p class="empty-state">No employees. Open Hire employees to meet the candidates.</p>'}</div></div><p class="supply-note">Click a square to cycle normal → high ▲ → off × → low ▼. Employees choose available jobs in priority order.</p><div class="payroll-summary"><span>Salary / month <strong>${money(stats.monthlyWages)}</strong></span><span>Daily estimate <strong>${wageMoney(stats.dailyWages)}</strong></span><span>Amount owed <strong>${wageMoney(stats.wagesAccrued)}</strong></span></div><p class="supply-note payroll-note">Paid daily. Amount owed is settled at the next daily payment.</p>`;
+  return tabs + `<div class="priorities-table"><div class="priority-head"><span>Employee</span>${TASK_GROUPS.map((group) => `<span>${taskLabel(group)}</span>`).join('')}<span></span></div><div class="staff-list">${game.staff.map((staff) => `<div class="priority-row"><div class="employee-label">${personArt(staff)}<span><strong>${escapeHtml(staff.name)}</strong><small>${money(staff.monthlyWage)} / month</small><small>${escapeHtml(employeeTask(staff))}</small></span></div>${TASK_GROUPS.map((group) => priorityButton(staff, group)).join('')}<button class="icon-button subtle" data-action="fire" data-id="${staff.id}" aria-label="Dismiss ${escapeHtml(staff.name)}" title="Dismiss employee">${icon('close')}</button></div>`).join('') || '<p class="empty-state">No employees. Open Hire employees to meet the candidates.</p>'}</div></div><p class="supply-note">Click a priority to cycle through normal, high, off and low. Staff look for high-priority work first.</p><div class="payroll-summary"><span>Salary / month <strong>${money(stats.monthlyWages)}</strong></span><span>Daily estimate <strong>${wageMoney(stats.dailyWages)}</strong></span><span>Amount owed <strong>${wageMoney(stats.wagesAccrued)}</strong></span></div><p class="supply-note payroll-note">Paid daily. Amount owed is settled at the next daily payment.</p>`;
 }
 
 const categories = [
@@ -340,6 +378,7 @@ function classify(type, item) {
 
 function setPanel(panel) {
   ui.panel = ui.panel === panel ? null : panel;
+  if (ui.panel) ui.ingredientsOpen = false;
   ui.dirty = true;
   if (ui.panel && ui.panel !== 'build') setTool(null);
   render();
@@ -453,7 +492,7 @@ function renderInspector(supplies) {
   inspector.hidden = !object && !staff && !guest;
   if (!object && (staff || guest)) {
     const person = staff || guest;
-    inspector.innerHTML = `<div class="panel-heading"><span>${escapeHtml(person.name)}</span><button class="close-button" data-action="close-inspector" aria-label="Close person details">${icon('close')}</button></div><div class="inspector-preview">${personArt(person)}</div><div class="inspector-content"><small>${staff ? 'EMPLOYEE' : 'GUEST'}</small><p>${escapeHtml(staff ? employeeTask(staff) : person.state || 'Enjoying the restaurant')}</p><button class="move-button" data-action="follow" title="Follow with camera (F)">${ui.selected === ui.following ? 'Stop following' : 'Follow'}</button>${staff ? `<div class="inspector-priorities">${TASK_GROUPS.map((group) => `<label>${taskLabel(group)}${priorityButton(staff, group)}</label>`).join('')}</div>${skillBars(staff)}<div class="person-metrics"><span>Salary / month<strong>${money(staff.monthlyWage)}</strong></span><span>Amount owed<strong>${wageMoney(staff.wageAccrued)}</strong></span></div><p class="payroll-note">Paid daily.</p><button class="danger-button" data-action="fire" data-id="${escapeHtml(staff.id)}">Dismiss employee</button>` : `<div class="person-metrics"><span>Happiness<strong>${Math.round(guest.happiness || 0)}%</strong></span><span>Patience<strong>${Math.round(guest.patience || 0)}%</strong></span></div>`}</div>`;
+    paintWindow(inspector, `<div class="panel-heading"><span>${escapeHtml(person.name)}</span><button class="close-button" data-action="close-inspector" aria-label="Close person details">${icon('close')}</button></div><div class="inspector-preview">${personArt(person)}</div><div class="inspector-content"><small>${staff ? 'EMPLOYEE' : 'GUEST'}</small><p>${escapeHtml(staff ? employeeTask(staff) : person.state || 'Enjoying the restaurant')}</p><button class="move-button" data-action="follow" title="Follow with camera (F)">${ui.selected === ui.following ? 'Stop following' : 'Follow'}</button>${staff ? `<div class="inspector-priorities">${TASK_GROUPS.map((group) => `<label>${taskLabel(group)}${priorityButton(staff, group)}</label>`).join('')}</div>${skillBars(staff)}<div class="person-metrics"><span>Salary / month<strong>${money(staff.monthlyWage)}</strong></span><span>Amount owed<strong>${wageMoney(staff.wageAccrued)}</strong></span></div><p class="payroll-note">Paid daily.</p><button class="danger-button" data-action="fire" data-id="${escapeHtml(staff.id)}">Dismiss employee</button>` : `<div class="person-metrics"><span>Happiness<strong>${Math.round(guest.happiness || 0)}%</strong></span><span>Patience<strong>${Math.round(guest.patience || 0)}%</strong></span></div>`}</div>`);
     return;
   }
   if (!object) return;
@@ -561,7 +600,12 @@ app.addEventListener('click', (event) => {
   if (!button) return;
   const { action } = button.dataset;
   if (action === 'panel') setPanel(button.dataset.panel);
-  else if (action === 'toggle-ingredients') { ui.ingredientsOpen = !ui.ingredientsOpen; ui.dirty = true; render(); }
+  else if (action === 'toggle-ingredients') {
+    ui.ingredientsOpen = !ui.ingredientsOpen;
+    if (ui.ingredientsOpen) { ui.panel = null; setTool(null); }
+    ui.dirty = true;
+    render();
+  }
   else if (action === 'toggle-inventory') { ui.inventoryOpen = !ui.inventoryOpen; if (ui.inventoryOpen) ui.selected = null; ui.dirty = true; render(); }
   else if (action === 'close-panel') { ui.panel = null; ui.dirty = true; render(); }
   else if (action === 'show-build') { ui.panel = 'build'; ui.dirty = true; render(); }
@@ -579,6 +623,7 @@ app.addEventListener('click', (event) => {
   else if (action === 'hire-candidate') {
     const candidate = game.candidates.find((entry) => entry.id === button.dataset.id);
     ui.panel = null;
+    ui.ingredientsOpen = false;
     chooseTool({ type: 'HIRE', candidateId: candidate.id, candidate });
   }
   else if (action === 'priority') act({ type: 'PRIORITY', id: button.dataset.id, taskGroup: button.dataset.group });
@@ -606,6 +651,20 @@ app.addEventListener('click', (event) => {
   else if (action === 'close-inspector') { ui.selected = null; renderInspector(); ui.dirty = true; render(); }
   else if (action === 'frame-room') scene?.frameRoom();
   else if (action === 'follow') toggleFollow();
+  else if (action === 'locate') {
+    const id = button.dataset.id;
+    if (![...game.staff, ...game.guests].some(person => person.id === id)) {
+      ui.dirty = true;
+      render();
+      return;
+    }
+    ui.panel = null;
+    ui.inventoryOpen = false;
+    ui.selected = id;
+    ui.dirty = true;
+    scene?.follow(id);
+    render();
+  }
   else if (action === 'rotate-camera') scene?.rotate(Number(button.dataset.direction) * Math.PI / 4);
   else if (action === 'zoom') scene?.zoom(Number(button.dataset.direction) * .2);
   else if (action === 'view') { ui.view = ui.view === 'top' ? 'isometric' : 'top'; scene?.setView(ui.view); render(); }
@@ -642,6 +701,9 @@ app.addEventListener('click', (event) => {
     dispatch(game, { type: 'RENAME', name });
     ui.selected = null;
     ui.panel = null;
+    ui.inventoryOpen = false;
+    ui.ingredientsOpen = false;
+    ui.recipeId = null;
     setTool(null);
     ui.dirty = true;
     closeModal();
@@ -677,8 +739,8 @@ document.addEventListener('keydown', (event) => {
     if (event.shiftKey && index === 0) { event.preventDefault(); focusable.at(-1)?.focus(); }
     else if (!event.shiftKey && index === focusable.length - 1) { event.preventDefault(); focusable[0]?.focus(); }
   }
-  if (/INPUT|SELECT|TEXTAREA/.test(event.target.tagName) || event.target.isContentEditable) return;
   if (event.key === 'Escape') { if (ui.modal) closeModal(); else { scene?.follow(null); setTool(null); ui.panel = null; ui.ingredientsOpen = false; ui.inventoryOpen = false; ui.selected = null; ui.dirty = true; render(); } return; }
+  if (/INPUT|SELECT|TEXTAREA/.test(event.target.tagName) || event.target.isContentEditable) return;
   if (ui.modal || event.ctrlKey || event.metaKey || event.altKey) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) { event.preventDefault(); panKeys.add(event.code); }
   else if (event.key === 'Home') { event.preventDefault(); scene?.frameRoom(); }

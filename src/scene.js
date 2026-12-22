@@ -1068,7 +1068,9 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   }
   const observer=new ResizeObserver(resize);observer.observe(container);resize();
 
-  const thumbnailScene=new THREE.Scene();thumbnailScene.background=new THREE.Color('#dedfda');
+  const thumbnailScene = new THREE.Scene();
+  thumbnailScene.environment = scene.environment;
+  thumbnailScene.environmentIntensity = 0.32;
   thumbnailScene.add(new THREE.HemisphereLight('#fff7ec','#939b87',2));
   const thumbnailLight=new THREE.DirectionalLight('#fff1dc',2.1);thumbnailLight.position.set(-3,6,5);thumbnailScene.add(thumbnailLight);
   function thumbnail(type,color,floorStyle){
@@ -1088,7 +1090,8 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
   function renderThumbnail(key,createAsset,portrait=false){
     if(disposed)return null;if(thumbnailCache.has(key))return thumbnailCache.get(key);
     const saved={target:renderer.getRenderTarget(),face:renderer.getActiveCubeFace(),mip:renderer.getActiveMipmapLevel(),viewport:renderer.getViewport(new THREE.Vector4()),scissor:renderer.getScissor(new THREE.Vector4()),scissorTest:renderer.getScissorTest(),clear:renderer.getClearColor(new THREE.Color()),alpha:renderer.getClearAlpha(),autoClear:renderer.autoClear,shadows:renderer.shadowMap.enabled};
-    const asset=new THREE.Group(),size=160;let shadowMaterial=null;
+    const asset = new THREE.Group(), size = 192;
+    let shadowMaterial = null;
     try{
       asset.add(createAsset());
       thumbnailScene.add(asset);asset.updateMatrixWorld(true);
@@ -1097,18 +1100,52 @@ export function createScene(container, callbacks = {}, lightProfile = 'lunch') {
       if(portrait)bounds.min.y=Math.max(bounds.min.y,bounds.max.y-0.60);
       const center=bounds.getCenter(new THREE.Vector3()),extent=bounds.getSize(new THREE.Vector3()),span=Math.max(extent.x,extent.y,extent.z,0.5);
       if(!portrait){shadowMaterial=new THREE.MeshBasicMaterial({color:'#6f746c',transparent:true,opacity:0.13,depthWrite:false});const shadow=addMesh(asset,new THREE.CircleGeometry(Math.max(extent.x,extent.z)*0.42,24),shadowMaterial,center.x,-asset.position.y-0.012,center.z);shadow.rotation.x=-Math.PI/2;}
-      const iconCamera=new THREE.OrthographicCamera(-2,2,2,-2,0.1,100);iconCamera.position.copy(center).add((portrait?new THREE.Vector3(0.5,0.25,4.5):new THREE.Vector3(3.6,2.8,4.5)).multiplyScalar(span));iconCamera.lookAt(center);iconCamera.updateMatrixWorld(true);
-      let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
-      for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z]){
-        const point=new THREE.Vector3(x,y,z).applyMatrix4(iconCamera.matrixWorldInverse);minX=Math.min(minX,point.x);maxX=Math.max(maxX,point.x);minY=Math.min(minY,point.y);maxY=Math.max(maxY,point.y);
+      const iconCamera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+      const direction = portrait ? new THREE.Vector3(0.5, 0.25, 4.5) : new THREE.Vector3(3.6, 2.8, 4.5);
+      iconCamera.position.copy(center).addScaledVector(direction, span);
+      iconCamera.lookAt(center);
+      iconCamera.updateMatrixWorld(true);
+      let half = 0.28, cx = 0, cy = 0;
+      if (!portrait) {
+        // Project the actual silhouette. An axis-aligned box around a
+        // circular plate wastes almost half the available area.
+        const point = new THREE.Vector3(), local = new THREE.Matrix4();
+        const projected = new THREE.Box3();
+        framedAsset.traverseVisible(mesh => {
+          if (!mesh.isMesh || mesh.material === shadowMaterial) return;
+          const vertices = mesh.geometry.attributes.position;
+          local.multiplyMatrices(iconCamera.matrixWorldInverse, mesh.matrixWorld);
+          for (let i = 0; i < vertices.count; i++) {
+            projected.expandByPoint(point.fromBufferAttribute(vertices, i).applyMatrix4(local));
+          }
+        });
+        projected.getSize(point);
+        half = Math.max(point.x, point.y, 0.01) * 0.54;
+        projected.getCenter(point);
+        cx = point.x; cy = point.y;
+      } else {
+        cy = 0.022;
       }
-      const half=Math.max(maxX-minX,maxY-minY)*0.62,cx=(minX+maxX)/2,cy=(minY+maxY)/2;
       iconCamera.left=cx-half;iconCamera.right=cx+half;iconCamera.top=cy+half;iconCamera.bottom=cy-half;iconCamera.updateProjectionMatrix();
       if(!thumbnailTarget){thumbnailTarget=new THREE.WebGLRenderTarget(size,size,{depthBuffer:true,samples:4});thumbnailTarget.texture.colorSpace=THREE.SRGBColorSpace;}
-      renderer.autoClear=true;renderer.shadowMap.enabled=false;renderer.setRenderTarget(thumbnailTarget);renderer.setScissorTest(false);renderer.setClearColor('#dedfda',1);renderer.render(thumbnailScene,iconCamera);
+      renderer.autoClear=true;renderer.shadowMap.enabled=false;renderer.setRenderTarget(thumbnailTarget);renderer.setScissorTest(false);renderer.setClearColor(0,0);renderer.render(thumbnailScene,iconCamera);
       const pixels=new Uint8Array(size*size*4);renderer.readRenderTargetPixels(thumbnailTarget,0,0,size,size,pixels);
       const output=document.createElement('canvas');output.width=size;output.height=size;const context=output.getContext('2d');if(!context)throw new Error('A 2D canvas is unavailable for the catalog preview.');
-      const image=context.createImageData(size,size);for(let row=0;row<size;row++)image.data.set(pixels.subarray((size-1-row)*size*4,(size-row)*size*4),row*size*4);context.putImageData(image,0,0);
+      // A multisampled transparent target returns coverage-weighted colour.
+      // Canvas takes straight sRGB. Undo coverage in linear space at edges.
+      const image = context.createImageData(size, size), rgb = new THREE.Color();
+      for (let row = 0; row < size; row++) {
+        const start = (size - 1 - row) * size * 4;
+        image.data.set(pixels.subarray(start, start + size * 4), row * size * 4);
+      }
+      for (let i = 0; i < image.data.length; i += 4) {
+        const data = image.data, a = data[i + 3];
+        if (!a || a === 255) continue;
+        rgb.setRGB(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, THREE.SRGBColorSpace)
+          .multiplyScalar(255 / a).convertLinearToSRGB();
+        data[i] = 255 * rgb.r; data[i + 1] = 255 * rgb.g; data[i + 2] = 255 * rgb.b;
+      }
+      context.putImageData(image, 0, 0);
       const url=output.toDataURL('image/png');thumbnailCache.set(key,url);return url;
     }catch(error){console.warn(`Catalog preview could not render ${key}.`,error);thumbnailCache.set(key,null);return null;}
     finally{
