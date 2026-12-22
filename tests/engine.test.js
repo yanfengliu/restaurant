@@ -208,8 +208,9 @@ test('v1 saves migrate first-door history conservatively and reject unsupported 
 
 test('the starter perimeter forms a continuous boundary with a clear entrance', () => {
   const game = createGame();
-  const horizontalWalls = game.objects.filter((object) => object.type === 'wall' && [6, 16].includes(object.z));
-  const verticalWalls = game.objects.filter((object) => object.type === 'wall' && [6, 17].includes(object.x) && object.z > 6 && object.z < 16);
+  const perimeter = game.objects.filter(object => ['wall', 'window'].includes(object.type));
+  const horizontalWalls = perimeter.filter(object => [6, 16].includes(object.z));
+  const verticalWalls = perimeter.filter(object => [6, 17].includes(object.x) && object.z > 6 && object.z < 16);
   assert.equal(horizontalWalls.length, 23); assert.equal(verticalWalls.length, 18);
   for (const wall of horizontalWalls) assert.equal(wall.rotation, 0, 'North/south wall panels must span the x axis');
   for (const wall of verticalWalls) assert.equal(wall.rotation, 90, 'East/west wall panels must span the z axis');

@@ -198,7 +198,7 @@ test('a public candidate and fixed service trace roll machine-carry breakage onc
     if(task==='machine-load'&&game.supplies.ware.find(unit=>unit.id===id)?.breakageChecked)sawCheckedCarry=true;
     if(afterBroken>broken){assert.equal(task,'machine-load');assert.equal(afterBroken,broken+1);assert.equal(game.supplies.ware.some(unit=>unit.id===id),false);assert.equal(getSupplies(game).dishwashers[0].inbound,before.inbound-1);assert.equal(getSupplies(game).storage.reduce((sum,row)=>sum+row.reserved,0),reserved-1);assert.equal(washer.task,'idle');broke=true;}
   }
-  assert.equal(sawCheckedCarry,true);assert.equal(broke,true);near(game.elapsed,184.25);conservation(game);const twin=deserialize(serialize(game));run(game,20);run(twin,20);assert.equal(serialize(game),serialize(twin));conservation(game);
+  assert.equal(sawCheckedCarry,true);assert.equal(broke,true);near(game.elapsed,184.5);conservation(game);const twin=deserialize(serialize(game));run(game,20);run(twin,20);assert.equal(serialize(game),serialize(twin));conservation(game);
 });
 
 test('a naturally cancelled carried legacy meal disposes before joining the new machine queue', () => {
